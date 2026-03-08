@@ -314,6 +314,97 @@ const WEBFLOW_CSS = `
   user-select: all;
   cursor: text;
 }
+
+.webflow-wizard-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin-bottom: 20px;
+  padding: 0 8px;
+}
+
+.webflow-wizard-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.webflow-wizard-step-circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.webflow-wizard-step-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.webflow-wizard-step-active .webflow-wizard-step-circle {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.webflow-wizard-step-active .webflow-wizard-step-label {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.webflow-wizard-step-complete .webflow-wizard-step-circle {
+  background: var(--success, #22c55e);
+  color: #fff;
+  border-color: var(--success, #22c55e);
+}
+
+.webflow-wizard-step-complete .webflow-wizard-step-label {
+  color: var(--text-secondary);
+}
+
+.webflow-wizard-step-line {
+  width: 24px;
+  height: 1px;
+  background: var(--border);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.webflow-wizard-body {
+  min-height: 120px;
+}
+
+.webflow-wizard-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 20px;
+}
+
+.webflow-success-message {
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #22c55e;
+}
+
+.webflow-check-status {
+  font-size: 12px;
+  color: var(--text-muted);
+  animation: webflow-pulse 2s ease-in-out infinite;
+}
 `;
 function WebflowIcon() {
   return /* @__PURE__ */ jsx("svg", { width: "14", height: "14", viewBox: "0 0 24 24", fill: "currentColor", children: /* @__PURE__ */ jsx("path", { d: "M17.802 8.56s-1.946 6.103-2.105 6.607a4778.8 4778.8 0 0 0-1.484-11.473c-3.316 0-5.089 2.36-6.026 4.851l-2.565 6.637c-.015-.476-.36-6.565-.36-6.565-.204-3.052-3-4.91-5.262-4.91l2.739 16.6c3.474-.015 5.347-2.361 6.328-4.852 0 0 2.09-5.398 2.176-5.643.015.23 1.5 10.494 1.5 10.494 3.488 0 5.362-2.202 6.37-4.606L24 3.708c-3.445 0-5.261 2.346-6.198 4.851Z" }) });
@@ -456,20 +547,150 @@ function AuthModal({ onClose, onAuthComplete, actions, setIsLoggingIn }) {
     ] })
   ] });
 }
-function SetupModal({ onClose }) {
+const WIZARD_STEPS = ["Framework", "Git", "Connect"];
+function StepIndicator({ currentStep }) {
+  return /* @__PURE__ */ jsx("div", { className: "webflow-wizard-steps", children: WIZARD_STEPS.map((label, i) => {
+    const stepNum = i + 1;
+    const isComplete = stepNum < currentStep;
+    const isActive = stepNum === currentStep;
+    return /* @__PURE__ */ jsxs("div", { style: { display: "flex", alignItems: "center" }, children: [
+      i > 0 && /* @__PURE__ */ jsx("div", { className: "webflow-wizard-step-line" }),
+      /* @__PURE__ */ jsxs("div", { className: `webflow-wizard-step${isActive ? " webflow-wizard-step-active" : ""}${isComplete ? " webflow-wizard-step-complete" : ""}`, children: [
+        /* @__PURE__ */ jsx("span", { className: "webflow-wizard-step-circle", children: isComplete ? "✓" : stepNum }),
+        /* @__PURE__ */ jsx("span", { className: "webflow-wizard-step-label", children: label })
+      ] })
+    ] }, label);
+  }) });
+}
+function FrameworkStep({ shell, onNext }) {
+  const [result, setResult] = useState({ status: "loading" });
+  const mountedRef = useRef(true);
+  const runDetection = useCallback(async () => {
+    setResult({ status: "loading" });
+    const pkgResult = await shell.exec("cat", ["package.json"]);
+    if (!mountedRef.current) return;
+    if (pkgResult.exit_code !== 0) {
+      setResult({ status: "error", message: "No package.json found in project root. Make sure you are in the correct project directory." });
+      return;
+    }
+    let pkg;
+    try {
+      pkg = JSON.parse(pkgResult.stdout);
+    } catch {
+      setResult({ status: "error", message: "Failed to parse package.json. The file may be malformed." });
+      return;
+    }
+    const deps = { ...pkg.dependencies || {}, ...pkg.devDependencies || {} };
+    let framework = null;
+    let version = "";
+    if (deps["next"]) {
+      framework = "nextjs";
+      version = deps["next"];
+      const cleaned = version.replace(/[\^~>=<\s]/g, "");
+      const major = parseInt(cleaned.split(".")[0], 10);
+      if (!isNaN(major) && major < 15) {
+        setResult({
+          status: "error",
+          framework: "nextjs",
+          version,
+          message: `Next.js ${version} detected — Webflow Cloud requires 15+. Update with: npm install next@latest`
+        });
+        return;
+      }
+    } else if (deps["astro"]) {
+      framework = "astro";
+      version = deps["astro"];
+    }
+    if (!framework) {
+      setResult({
+        status: "error",
+        message: "No supported framework found. Webflow Cloud requires Next.js 15+ or Astro."
+      });
+      return;
+    }
+    if (!mountedRef.current) return;
+    let config = {};
+    const existingResult = await shell.exec("cat", ["webflow.json"]);
+    if (!mountedRef.current) return;
+    if (existingResult.exit_code === 0) {
+      try {
+        config = JSON.parse(existingResult.stdout);
+      } catch {
+      }
+    }
+    if (!config.cloud) config.cloud = {};
+    config.cloud.framework = framework;
+    const jsonContent = JSON.stringify(config, null, 2);
+    await shell.exec("sh", ["-c", `cat > webflow.json << 'WEOF'
+${jsonContent}
+WEOF`]);
+    if (!mountedRef.current) return;
+    const displayName = framework === "nextjs" ? "Next.js" : "Astro";
+    const cleanVersion = version.replace(/[\^~>=<\s]/g, "");
+    setResult({
+      status: "success",
+      framework,
+      version,
+      message: `Detected ${displayName} ${cleanVersion}. webflow.json configured with framework: ${framework}`
+    });
+  }, [shell]);
+  useEffect(() => {
+    mountedRef.current = true;
+    runDetection();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [runDetection]);
+  return /* @__PURE__ */ jsxs("div", { children: [
+    result.status === "loading" && /* @__PURE__ */ jsx("div", { className: "webflow-check-status", children: "Checking framework..." }),
+    result.status === "error" && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("div", { className: "webflow-warning-banner", children: result.message }),
+      /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+        /* @__PURE__ */ jsx("span", {}),
+        /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 8 }, children: [
+          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: runDetection, children: "Re-check" }),
+          /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, children: "Next" })
+        ] })
+      ] })
+    ] }),
+    result.status === "success" && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("div", { className: "webflow-success-message", children: result.message }),
+      /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+        /* @__PURE__ */ jsx("span", {}),
+        /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 8 }, children: [
+          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: runDetection, children: "Re-check" }),
+          /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: onNext, children: "Next" })
+        ] })
+      ] })
+    ] })
+  ] });
+}
+function SetupModal({ onClose, shell, actions, onConnected }) {
+  const [currentStep, setCurrentStep] = useState(1);
+  const handleNext = useCallback(() => {
+    setCurrentStep((s) => Math.min(s + 1, 3));
+  }, []);
+  const handleBack = useCallback(() => {
+    setCurrentStep((s) => Math.max(s - 1, 1));
+  }, []);
   return /* @__PURE__ */ jsxs(PlaceholderModal, { title: "Connect to Webflow Cloud", onClose, children: [
-    /* @__PURE__ */ jsx("p", { children: "Connect your project to a Webflow site. You will be able to select a site from your account, configure the mount path, and establish the connection to Webflow Cloud for deployments." }),
-    /* @__PURE__ */ jsxs("div", { className: "modal-actions", style: { marginTop: 20 }, children: [
-      /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onClose, children: "Cancel" }),
-      /* @__PURE__ */ jsx(
-        "button",
-        {
-          className: "btn-primary",
-          disabled: true,
-          title: "Available in Phase 3",
-          children: "Connect"
-        }
-      )
+    /* @__PURE__ */ jsx(StepIndicator, { currentStep }),
+    /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-body", children: [
+      currentStep === 1 && /* @__PURE__ */ jsx(FrameworkStep, { shell, onNext: handleNext }),
+      currentStep === 2 && /* @__PURE__ */ jsxs("div", { children: [
+        /* @__PURE__ */ jsx("p", { className: "webflow-placeholder-text", children: "Git check step -- coming next." }),
+        /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: handleBack, children: "Back" }),
+          /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, children: "Next" })
+        ] })
+      ] }),
+      currentStep === 3 && /* @__PURE__ */ jsxs("div", { children: [
+        /* @__PURE__ */ jsx("p", { className: "webflow-placeholder-text", children: "Connect to Webflow Cloud" }),
+        /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: handleBack, children: "Back" }),
+          /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, children: "Connect" })
+        ] })
+      ] })
     ] })
   ] });
 }
@@ -609,7 +830,7 @@ function WebflowToolbar() {
           children: /* @__PURE__ */ jsx(WebflowIcon, {})
         }
       ),
-      showModal && /* @__PURE__ */ jsx(SetupModal, { onClose: () => setShowModal(false) })
+      showModal && /* @__PURE__ */ jsx(SetupModal, { onClose: () => setShowModal(false), shell: ctx.shell, actions: ctx.actions, onConnected: () => checkStatus() })
     ] });
   }
   return /* @__PURE__ */ jsxs(

@@ -401,6 +401,97 @@ const WEBFLOW_CSS = `
   user-select: all;
   cursor: text;
 }
+
+.webflow-wizard-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin-bottom: 20px;
+  padding: 0 8px;
+}
+
+.webflow-wizard-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.webflow-wizard-step-circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.webflow-wizard-step-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.webflow-wizard-step-active .webflow-wizard-step-circle {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.webflow-wizard-step-active .webflow-wizard-step-label {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.webflow-wizard-step-complete .webflow-wizard-step-circle {
+  background: var(--success, #22c55e);
+  color: #fff;
+  border-color: var(--success, #22c55e);
+}
+
+.webflow-wizard-step-complete .webflow-wizard-step-label {
+  color: var(--text-secondary);
+}
+
+.webflow-wizard-step-line {
+  width: 24px;
+  height: 1px;
+  background: var(--border);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.webflow-wizard-body {
+  min-height: 120px;
+}
+
+.webflow-wizard-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 20px;
+}
+
+.webflow-success-message {
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #22c55e;
+}
+
+.webflow-check-status {
+  font-size: 12px;
+  color: var(--text-muted);
+  animation: webflow-pulse 2s ease-in-out infinite;
+}
 `;
 
 // =============================================================================
@@ -604,23 +695,226 @@ function AuthModal({ onClose, onAuthComplete, actions, setIsLoggingIn }: {
   );
 }
 
-function SetupModal({ onClose }: { onClose: () => void }) {
+// =============================================================================
+// Step Indicator
+// =============================================================================
+
+const WIZARD_STEPS = ['Framework', 'Git', 'Connect'] as const;
+
+function StepIndicator({ currentStep }: { currentStep: number }) {
+  return (
+    <div className="webflow-wizard-steps">
+      {WIZARD_STEPS.map((label, i) => {
+        const stepNum = i + 1;
+        const isComplete = stepNum < currentStep;
+        const isActive = stepNum === currentStep;
+        return (
+          <div key={label} style={{ display: 'flex', alignItems: 'center' }}>
+            {i > 0 && <div className="webflow-wizard-step-line" />}
+            <div className={`webflow-wizard-step${isActive ? ' webflow-wizard-step-active' : ''}${isComplete ? ' webflow-wizard-step-complete' : ''}`}>
+              <span className="webflow-wizard-step-circle">
+                {isComplete ? '\u2713' : stepNum}
+              </span>
+              <span className="webflow-wizard-step-label">{label}</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// =============================================================================
+// Framework Check Step (Step 1)
+// =============================================================================
+
+type FrameworkResult = {
+  status: 'loading' | 'success' | 'error';
+  framework?: 'nextjs' | 'astro';
+  version?: string;
+  message?: string;
+};
+
+function FrameworkStep({ shell, onNext }: {
+  shell: PluginContextValue['shell'];
+  onNext: () => void;
+}) {
+  const [result, setResult] = useState<FrameworkResult>({ status: 'loading' });
+  const mountedRef = useRef(true);
+
+  const runDetection = useCallback(async () => {
+    setResult({ status: 'loading' });
+
+    // 1. Read package.json
+    const pkgResult = await shell.exec('cat', ['package.json']);
+    if (!mountedRef.current) return;
+    if (pkgResult.exit_code !== 0) {
+      setResult({ status: 'error', message: 'No package.json found in project root. Make sure you are in the correct project directory.' });
+      return;
+    }
+
+    let pkg: Record<string, any>;
+    try {
+      pkg = JSON.parse(pkgResult.stdout);
+    } catch {
+      setResult({ status: 'error', message: 'Failed to parse package.json. The file may be malformed.' });
+      return;
+    }
+
+    // 2. Detect framework
+    const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+    let framework: 'nextjs' | 'astro' | null = null;
+    let version = '';
+
+    if (deps['next']) {
+      framework = 'nextjs';
+      version = deps['next'];
+      // Validate version: strip prefix chars, parse major
+      const cleaned = version.replace(/[\^~>=<\s]/g, '');
+      const major = parseInt(cleaned.split('.')[0], 10);
+      if (!isNaN(major) && major < 15) {
+        setResult({
+          status: 'error',
+          framework: 'nextjs',
+          version,
+          message: `Next.js ${version} detected \u2014 Webflow Cloud requires 15+. Update with: npm install next@latest`,
+        });
+        return;
+      }
+    } else if (deps['astro']) {
+      framework = 'astro';
+      version = deps['astro'];
+    }
+
+    if (!framework) {
+      setResult({
+        status: 'error',
+        message: 'No supported framework found. Webflow Cloud requires Next.js 15+ or Astro.',
+      });
+      return;
+    }
+
+    if (!mountedRef.current) return;
+
+    // 3. Generate/validate webflow.json
+    let config: Record<string, any> = {};
+    const existingResult = await shell.exec('cat', ['webflow.json']);
+    if (!mountedRef.current) return;
+    if (existingResult.exit_code === 0) {
+      try {
+        config = JSON.parse(existingResult.stdout);
+      } catch {
+        // Malformed, start fresh but keep trying
+      }
+    }
+
+    if (!config.cloud) config.cloud = {};
+    config.cloud.framework = framework;
+
+    const jsonContent = JSON.stringify(config, null, 2);
+    await shell.exec('sh', ['-c', `cat > webflow.json << 'WEOF'\n${jsonContent}\nWEOF`]);
+    if (!mountedRef.current) return;
+
+    const displayName = framework === 'nextjs' ? 'Next.js' : 'Astro';
+    const cleanVersion = version.replace(/[\^~>=<\s]/g, '');
+    setResult({
+      status: 'success',
+      framework,
+      version,
+      message: `Detected ${displayName} ${cleanVersion}. webflow.json configured with framework: ${framework}`,
+    });
+  }, [shell]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    runDetection();
+    return () => { mountedRef.current = false; };
+  }, [runDetection]);
+
+  return (
+    <div>
+      {result.status === 'loading' && (
+        <div className="webflow-check-status">Checking framework...</div>
+      )}
+
+      {result.status === 'error' && (
+        <>
+          <div className="webflow-warning-banner">{result.message}</div>
+          <div className="webflow-wizard-footer">
+            <span />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="webflow-btn" onClick={runDetection}>Re-check</button>
+              <button className="btn-primary" disabled>Next</button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {result.status === 'success' && (
+        <>
+          <div className="webflow-success-message">{result.message}</div>
+          <div className="webflow-wizard-footer">
+            <span />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="webflow-btn" onClick={runDetection}>Re-check</button>
+              <button className="btn-primary" onClick={onNext}>Next</button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// =============================================================================
+// Git Check Step (Step 2) -- placeholder, implemented in Task 2
+// =============================================================================
+
+// =============================================================================
+// Setup Modal (3-Step Wizard)
+// =============================================================================
+
+function SetupModal({ onClose, shell, actions, onConnected }: {
+  onClose: () => void;
+  shell: PluginContextValue['shell'];
+  actions: PluginContextValue['actions'];
+  onConnected: () => void;
+}) {
+  const [currentStep, setCurrentStep] = useState(1);
+
+  const handleNext = useCallback(() => {
+    setCurrentStep((s) => Math.min(s + 1, 3));
+  }, []);
+
+  const handleBack = useCallback(() => {
+    setCurrentStep((s) => Math.max(s - 1, 1));
+  }, []);
+
   return (
     <PlaceholderModal title="Connect to Webflow Cloud" onClose={onClose}>
-      <p>
-        Connect your project to a Webflow site. You will be able to select a
-        site from your account, configure the mount path, and establish the
-        connection to Webflow Cloud for deployments.
-      </p>
-      <div className="modal-actions" style={{ marginTop: 20 }}>
-        <button className="webflow-btn" onClick={onClose}>Cancel</button>
-        <button
-          className="btn-primary"
-          disabled
-          title="Available in Phase 3"
-        >
-          Connect
-        </button>
+      <StepIndicator currentStep={currentStep} />
+      <div className="webflow-wizard-body">
+        {currentStep === 1 && (
+          <FrameworkStep shell={shell} onNext={handleNext} />
+        )}
+        {currentStep === 2 && (
+          <div>
+            <p className="webflow-placeholder-text">Git check step -- coming next.</p>
+            <div className="webflow-wizard-footer">
+              <button className="webflow-btn" onClick={handleBack}>Back</button>
+              <button className="btn-primary" disabled>Next</button>
+            </div>
+          </div>
+        )}
+        {currentStep === 3 && (
+          <div>
+            <p className="webflow-placeholder-text">Connect to Webflow Cloud</p>
+            <div className="webflow-wizard-footer">
+              <button className="webflow-btn" onClick={handleBack}>Back</button>
+              <button className="btn-primary" disabled>Connect</button>
+            </div>
+          </div>
+        )}
       </div>
     </PlaceholderModal>
   );
@@ -783,7 +1077,7 @@ function WebflowToolbar() {
         >
           <WebflowIcon />
         </button>
-        {showModal && <SetupModal onClose={() => setShowModal(false)} />}
+        {showModal && <SetupModal onClose={() => setShowModal(false)} shell={ctx.shell} actions={ctx.actions} onConnected={() => checkStatus()} />}
       </>
     );
   }
