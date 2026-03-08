@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 1: Plugin Skeleton** - Loadable plugin with toolbar button, build system, and CSS injection
 - [ ] **Phase 2: CLI Detection + Authentication** - CLI management, OAuth login, and auth status display
 - [ ] **Phase 3: Framework Detection + Project Setup** - Framework validation, site selection, mount path config, and cloud init
-- [ ] **Phase 4: Connected State UX** - Dashboard link, mount path URL display, and disconnect flow
+- [x] **Phase 4: Connected State UX** - Dashboard link, mount path URL display, and disconnect flow (completed 2026-03-08)
 - [ ] **Phase 5: State Persistence + Polish** - Account mismatch detection and connection state persistence across reloads
 
 ## Phase Details
@@ -100,7 +100,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5
 | 1. Plugin Skeleton | 0/1 | Not started | - |
 | 2. CLI Detection + Authentication | 0/1 | Not started | - |
 | 3. Framework Detection + Project Setup | 0/2 | Not started | - |
-| 4. Connected State UX | 0/1 | Not started | - |
+| 4. Connected State UX | 1/1 | Complete   | 2026-03-08 |
 | 5. State Persistence + Polish | 0/1 | Not started | - |
 
 ---

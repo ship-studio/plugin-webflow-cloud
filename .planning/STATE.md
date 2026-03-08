@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: completed
-stopped_at: Phase 4 context gathered
-last_updated: "2026-03-08T12:40:38.201Z"
-last_activity: 2026-03-08 -- Phase 3 Plan 2 executed
+stopped_at: Completed 04-01-PLAN.md
+last_updated: "2026-03-08T12:55:11Z"
+last_activity: 2026-03-08 -- Phase 4 Plan 1 executed
 progress:
   total_phases: 5
-  completed_phases: 3
-  total_plans: 4
-  completed_plans: 4
+  completed_phases: 4
+  total_plans: 5
+  completed_plans: 5
   percent: 100
 ---
 
@@ -21,23 +21,23 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-08)
 
 **Core value:** Developers can connect their Ship Studio project to Webflow Cloud and deploy with one click, without leaving the IDE.
-**Current focus:** Phase 3: Framework Detection + Project Setup
+**Current focus:** Phase 4: Connected State UX
 
 ## Current Position
 
-Phase: 3 of 5 (Framework Detection + Project Setup) -- COMPLETE
-Plan: 2 of 2 in current phase (ALL COMPLETE)
-Status: Phase 3 complete, ready for Phase 4
-Last activity: 2026-03-08 -- Phase 3 Plan 2 executed
+Phase: 4 of 5 (Connected State UX) -- COMPLETE
+Plan: 1 of 1 in current phase (ALL COMPLETE)
+Status: Phase 4 complete, ready for Phase 5
+Last activity: 2026-03-08 -- Phase 4 Plan 1 executed
 
 Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 4
+- Total plans completed: 5
 - Average duration: 4min
-- Total execution time: 0.3 hours
+- Total execution time: 0.35 hours
 
 **By Phase:**
 
@@ -46,13 +46,14 @@ Progress: [██████████] 100%
 | 01-plugin-skeleton | 1 | 3min | 3min |
 | 02-cli-detection-authentication | 1 | 9min | 9min |
 | 03-framework-detection-project-setup | 2 | 5min | 2.5min |
+| 04-connected-state-ux | 1 | 3min | 3min |
 
 **Recent Trend:**
-- Last 5 plans: 01-01 (3min), 02-01 (9min), 03-01 (2min), 03-02 (3min)
+- Last 5 plans: 01-01 (3min), 02-01 (9min), 03-01 (2min), 03-02 (3min), 04-01 (3min)
 - Trend: Normal
 
 *Updated after each plan completion*
-| Phase 03 P02 | 3min | 2 tasks | 2 files |
+| Phase 04 P01 | 3min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -73,6 +74,9 @@ Recent decisions affecting current work:
 - Connection success detected from EITHER .env or webflow.json (defensive)
 - Mount path auto-configured in framework config with conflict detection
 - useWebflowStatus distinguishes connected from not-linked via webflow.json projectId
+- Dashboard URL fallback constructed from siteId when not in webflow.json
+- Disconnect uses window.confirm, sets state before async cleanup to avoid race conditions
+- Disconnect preserves cloud.framework in webflow.json while removing projectId and mountPath
 
 ### Pending Todos
 
@@ -86,6 +90,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-03-08T12:40:38.200Z
-Stopped at: Phase 4 context gathered
-Resume file: .planning/phases/04-connected-state-ux/04-CONTEXT.md
+Last session: 2026-03-08T12:55:11Z
+Stopped at: Completed 04-01-PLAN.md
+Resume file: .planning/phases/04-connected-state-ux/04-01-SUMMARY.md
