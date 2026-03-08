@@ -29,11 +29,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. Toolbar button renders in Ship Studio and displays distinct visual states for loading, not-installed, not-authenticated, not-linked, and connected
   3. CSS is injected on mount with `webflow-*` prefixed classes and cleaned up on unmount
   4. Plugin accesses Ship Studio context API (shell.exec, openTerminal, showToast, openUrl) without bundling React
-**Plans**: TBD
+**Plans**: 1 plan
 
 Plans:
-- [ ] 01-01: TBD
-- [ ] 01-02: TBD
+- [ ] 01-01-PLAN.md — Build infrastructure + toolbar component with 5-state machine, modals, and dropdown
 
 ### Phase 2: CLI Detection + Authentication
 **Goal**: Users can install the Webflow CLI and authenticate their Webflow account from within Ship Studio
@@ -100,7 +99,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Plugin Skeleton | 0/2 | Not started | - |
+| 1. Plugin Skeleton | 0/1 | Not started | - |
 | 2. CLI Detection + Authentication | 0/2 | Not started | - |
 | 3. Framework Detection + Project Setup | 0/3 | Not started | - |
 | 4. Connected State UX | 0/1 | Not started | - |
