@@ -9,15 +9,15 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### CLI Management
 
-- [ ] **CLI-01**: Plugin detects whether `@webflow/webflow-cli` is installed via `webflow --version`
-- [ ] **CLI-02**: Plugin guides user through CLI installation via `npm install -g @webflow/webflow-cli`
-- [ ] **CLI-03**: Plugin detects incompatible package manager (yarn.lock/pnpm-lock.yaml) and warns user that Webflow Cloud requires npm
+- [x] **CLI-01**: Plugin detects whether `@webflow/webflow-cli` is installed via `webflow --version`
+- [x] **CLI-02**: Plugin guides user through CLI installation via `npm install -g @webflow/webflow-cli`
+- [x] **CLI-03**: Plugin detects incompatible package manager (yarn.lock/pnpm-lock.yaml) and warns user that Webflow Cloud requires npm
 
 ### Authentication
 
-- [ ] **AUTH-01**: User can authenticate with Webflow via interactive terminal (`webflow auth login`)
-- [ ] **AUTH-02**: Plugin displays current auth status (logged-in user) on toolbar button
-- [ ] **AUTH-03**: User can switch Webflow account (logout + re-login)
+- [x] **AUTH-01**: User can authenticate with Webflow via interactive terminal (`webflow auth login`)
+- [x] **AUTH-02**: Plugin displays current auth status (logged-in user) on toolbar button
+- [x] **AUTH-03**: User can switch Webflow account (logout + re-login)
 
 ### Framework Validation
 
@@ -82,12 +82,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| CLI-01 | Phase 2 | Pending |
-| CLI-02 | Phase 2 | Pending |
-| CLI-03 | Phase 2 | Pending |
-| AUTH-01 | Phase 2 | Pending |
-| AUTH-02 | Phase 2 | Pending |
-| AUTH-03 | Phase 2 | Pending |
+| CLI-01 | Phase 2 | Complete |
+| CLI-02 | Phase 2 | Complete |
+| CLI-03 | Phase 2 | Complete |
+| AUTH-01 | Phase 2 | Complete |
+| AUTH-02 | Phase 2 | Complete |
+| AUTH-03 | Phase 2 | Complete |
 | FRMK-01 | Phase 3 | Pending |
 | FRMK-02 | Phase 3 | Pending |
 | FRMK-03 | Phase 3 | Pending |
