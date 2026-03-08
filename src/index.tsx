@@ -363,6 +363,40 @@ const WEBFLOW_CSS = `
   color: var(--text-secondary);
   padding: 2px 0;
 }
+
+.webflow-warning-banner {
+  background: rgba(249, 115, 22, 0.1);
+  border: 1px solid rgba(249, 115, 22, 0.3);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #f97316;
+}
+
+.webflow-error-message {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.webflow-error-paste {
+  display: block;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-top: 8px;
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  user-select: all;
+  cursor: text;
+}
 `;
 
 // =============================================================================
@@ -440,7 +474,53 @@ function PlaceholderModal({ title, children, onClose }: {
   );
 }
 
-function InstallModal({ onClose }: { onClose: () => void }) {
+function InstallModal({ onClose, onInstallComplete, shell }: {
+  onClose: () => void;
+  onInstallComplete: () => void;
+  shell: PluginContextValue['shell'];
+}) {
+  const [lockFileWarning, setLockFileWarning] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
+
+  // Check for incompatible lock files on mount
+  useEffect(() => {
+    let cancelled = false;
+    const checkLockFiles = async () => {
+      const yarnCheck = await shell.exec('test', ['-f', 'yarn.lock']);
+      if (!cancelled && yarnCheck.exit_code === 0) {
+        setLockFileWarning('yarn.lock');
+        return;
+      }
+      const pnpmCheck = await shell.exec('test', ['-f', 'pnpm-lock.yaml']);
+      if (!cancelled && pnpmCheck.exit_code === 0) {
+        setLockFileWarning('pnpm-lock.yaml');
+      }
+    };
+    checkLockFiles();
+    return () => { cancelled = true; };
+  }, [shell]);
+
+  const handleInstall = useCallback(async () => {
+    setInstalling(true);
+    setInstallError(null);
+    try {
+      const result = await shell.exec('npm', ['install', '-g', '@webflow/webflow-cli']);
+      if (result.exit_code !== 0) {
+        const errorMsg = result.stderr || result.stdout || 'Installation failed';
+        setInstallError(errorMsg);
+        return;
+      }
+      // Success: auto-advance
+      onInstallComplete();
+      onClose();
+    } catch (err) {
+      setInstallError(String(err));
+    } finally {
+      setInstalling(false);
+    }
+  }, [shell, onInstallComplete, onClose]);
+
   return (
     <PlaceholderModal title="Install Webflow CLI" onClose={onClose}>
       <p>
@@ -448,14 +528,30 @@ function InstallModal({ onClose }: { onClose: () => void }) {
         Install it globally using npm:
       </p>
       <code>npm install -g @webflow/webflow-cli</code>
+
+      {lockFileWarning && (
+        <div className="webflow-warning-banner" style={{ marginTop: 12 }}>
+          Found <strong>{lockFileWarning}</strong>. Webflow Cloud requires npm. Remove the lock file and run <code style={{ display: 'inline', background: 'none', border: 'none', padding: 0, margin: 0, fontSize: 'inherit', color: 'inherit' }}>npm install</code> before installing the CLI.
+        </div>
+      )}
+
+      {installError && (
+        <div className="webflow-error-message">
+          <strong>Installation failed:</strong> {installError}
+          <span className="webflow-error-paste">
+            I tried to install the Webflow CLI but got this error: {installError}. Can you help me install @webflow/webflow-cli globally?
+          </span>
+        </div>
+      )}
+
       <div className="modal-actions" style={{ marginTop: 20 }}>
-        <button className="webflow-btn" onClick={onClose}>Cancel</button>
+        <button className="webflow-btn" onClick={onClose} disabled={installing}>Cancel</button>
         <button
           className="btn-primary"
-          disabled
-          title="Available in Phase 2"
+          disabled={!!lockFileWarning || installing}
+          onClick={handleInstall}
         >
-          Install CLI
+          {installing ? 'Installing...' : 'Install CLI'}
         </button>
       </div>
     </PlaceholderModal>
@@ -604,7 +700,7 @@ function WebflowToolbar() {
           <WebflowIcon />
           <WarningBadge />
         </button>
-        {showModal && <InstallModal onClose={() => setShowModal(false)} />}
+        {showModal && <InstallModal onClose={() => setShowModal(false)} onInstallComplete={() => checkStatus()} shell={ctx.shell} />}
       </>
     );
   }
