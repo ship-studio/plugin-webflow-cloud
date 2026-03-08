@@ -85,10 +85,10 @@ Plans:
 **Success Criteria** (what must be TRUE):
   1. Plugin persists connection state and restores it correctly when Ship Studio reloads
   2. Plugin detects when the currently authenticated user differs from the user who connected the project and shows a warning
-**Plans**: TBD
+**Plans**: 1 plan
 
 Plans:
-- [ ] 05-01: TBD
+- [ ] 05-01-PLAN.md — Account mismatch detection via token hashing, warning banner with Reconnect flow, state persistence verification
 
 ## Progress
 
