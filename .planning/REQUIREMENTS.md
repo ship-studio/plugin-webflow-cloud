@@ -1,0 +1,116 @@
+# Requirements: Webflow Cloud Plugin
+
+**Defined:** 2026-03-08
+**Core Value:** Developers can connect their Ship Studio project to Webflow Cloud without leaving the IDE, enabling automatic deployments via GitHub CI.
+
+## v1 Requirements
+
+Requirements for initial release. Each maps to roadmap phases.
+
+### CLI Management
+
+- [ ] **CLI-01**: Plugin detects whether `@webflow/webflow-cli` is installed via `webflow --version`
+- [ ] **CLI-02**: Plugin guides user through CLI installation via `npm install -g @webflow/webflow-cli`
+- [ ] **CLI-03**: Plugin detects incompatible package manager (yarn.lock/pnpm-lock.yaml) and warns user that Webflow Cloud requires npm
+
+### Authentication
+
+- [ ] **AUTH-01**: User can authenticate with Webflow via interactive terminal (`webflow auth login`)
+- [ ] **AUTH-02**: Plugin displays current auth status (logged-in user) on toolbar button
+- [ ] **AUTH-03**: User can switch Webflow account (logout + re-login)
+
+### Framework Validation
+
+- [ ] **FRMK-01**: Plugin detects project framework (Next.js or Astro) from package.json
+- [ ] **FRMK-02**: Plugin validates framework version compatibility (Next.js 15+ or Astro) and shows actionable error if incompatible
+- [ ] **FRMK-03**: Plugin generates or validates `webflow.json` with correct framework identifier
+
+### Project Setup
+
+- [ ] **SETUP-01**: Plugin lists user's Webflow sites via API and lets user select one to connect
+- [ ] **SETUP-02**: Plugin provides a connection modal dialog for initial project setup flow
+- [ ] **SETUP-03**: Plugin detects git remote and blocks setup until a GitHub remote exists
+- [ ] **SETUP-04**: Plugin auto-configures mount path by setting `basePath` and `assetPrefix` in the framework config file
+- [ ] **SETUP-05**: Plugin runs `webflow cloud init` to establish GitHub repo connection with Webflow Cloud
+
+### Toolbar & State
+
+- [ ] **UI-01**: Toolbar button displays contextual states: loading, not-installed, not-authenticated, not-linked, connected
+- [ ] **UI-02**: Connected state dropdown shows dashboard link for deployment status monitoring
+- [ ] **UI-03**: Connected state dropdown shows the site's mount path URL (e.g., `mysite.webflow.io/app`)
+- [ ] **UI-04**: User can disconnect project and reset to not-linked state
+- [ ] **UI-05**: Plugin detects account mismatch (different user than who connected) and shows warning
+- [ ] **UI-06**: Plugin persists connection state and restores it on reload
+
+### Infrastructure
+
+- [ ] **INFRA-01**: Plugin builds to single `dist/index.js` via Vite with host React externalization
+- [ ] **INFRA-02**: Plugin uses Ship Studio plugin context API (shell.exec, openTerminal, showToast, openUrl)
+- [ ] **INFRA-03**: CSS is scoped with `webflow-*` class prefix and injected/cleaned up on mount/unmount
+
+## v2 Requirements
+
+Deferred to future release. Tracked but not in current roadmap.
+
+### Deploy Actions
+
+- **DEPLOY-01**: User can trigger manual deploy via `webflow cloud deploy` from toolbar
+- **DEPLOY-02**: Plugin shows deploy-in-progress state after manual deploy trigger
+
+### Environment Management
+
+- **ENV-01**: User can view and manage environment variables from the plugin
+- **ENV-02**: Plugin supports multi-environment deployment (staging/production)
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| Real-time deployment status polling | Webflow Cloud has no deployment status API or webhooks |
+| Deployment log streaming | No API available |
+| Build status dot on toolbar icon | No status API to poll; would be misleading |
+| Optimistic build state on git push | Deployments happen via Webflow Cloud CI, not plugin-triggered |
+| DevLink component sync | Separate concern from deployment setup |
+| Team/workspace selection | CLI handles this via auth context automatically |
+| Create new Webflow site | Sites must already exist in Webflow; out of plugin scope |
+| Preview URL generation per branch | Webflow Cloud doesn't support preview deployments |
+| Rollback functionality | No rollback API; users revert via git |
+
+## Traceability
+
+Which phases cover which requirements. Updated during roadmap creation.
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| CLI-01 | — | Pending |
+| CLI-02 | — | Pending |
+| CLI-03 | — | Pending |
+| AUTH-01 | — | Pending |
+| AUTH-02 | — | Pending |
+| AUTH-03 | — | Pending |
+| FRMK-01 | — | Pending |
+| FRMK-02 | — | Pending |
+| FRMK-03 | — | Pending |
+| SETUP-01 | — | Pending |
+| SETUP-02 | — | Pending |
+| SETUP-03 | — | Pending |
+| SETUP-04 | — | Pending |
+| SETUP-05 | — | Pending |
+| UI-01 | — | Pending |
+| UI-02 | — | Pending |
+| UI-03 | — | Pending |
+| UI-04 | — | Pending |
+| UI-05 | — | Pending |
+| UI-06 | — | Pending |
+| INFRA-01 | — | Pending |
+| INFRA-02 | — | Pending |
+| INFRA-03 | — | Pending |
+
+**Coverage:**
+- v1 requirements: 23 total
+- Mapped to phases: 0
+- Unmapped: 23 ⚠️
+
+---
+*Requirements defined: 2026-03-08*
+*Last updated: 2026-03-08 after initial definition*
