@@ -73,10 +73,10 @@ Plans:
   1. Connected state dropdown shows a link to the Webflow dashboard for deployment status monitoring
   2. Connected state dropdown displays the site's mount path URL (e.g., `mysite.webflow.io/app`)
   3. User can disconnect the project and return to the not-linked state
-**Plans**: TBD
+**Plans**: 1 plan
 
 Plans:
-- [ ] 04-01: TBD
+- [ ] 04-01-PLAN.md — Functional ConnectedDropdown with site URL, dashboard link, disconnect flow, and logout
 
 ### Phase 5: State Persistence + Polish
 **Goal**: Plugin connection state survives reloads and edge cases like account mismatches are handled gracefully
