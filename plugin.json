@@ -1,0 +1,12 @@
+{
+  "id": "webflow-cloud",
+  "name": "Webflow Cloud",
+  "version": "0.1.0",
+  "description": "Connect and deploy to Webflow Cloud from Ship Studio",
+  "slots": ["toolbar"],
+  "author": "Ship Studio",
+  "repository": "",
+  "min_app_version": "0.3.53",
+  "required_commands": [],
+  "api_version": 1
+}
