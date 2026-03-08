@@ -35,7 +35,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Toolbar & State
 
-- [ ] **UI-01**: Toolbar button displays contextual states: loading, not-installed, not-authenticated, not-linked, connected
+- [x] **UI-01**: Toolbar button displays contextual states: loading, not-installed, not-authenticated, not-linked, connected
 - [ ] **UI-02**: Connected state dropdown shows dashboard link for deployment status monitoring
 - [ ] **UI-03**: Connected state dropdown shows the site's mount path URL (e.g., `mysite.webflow.io/app`)
 - [ ] **UI-04**: User can disconnect project and reset to not-linked state
@@ -44,9 +44,9 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Infrastructure
 
-- [ ] **INFRA-01**: Plugin builds to single `dist/index.js` via Vite with host React externalization
-- [ ] **INFRA-02**: Plugin uses Ship Studio plugin context API (shell.exec, openTerminal, showToast, openUrl)
-- [ ] **INFRA-03**: CSS is scoped with `webflow-*` class prefix and injected/cleaned up on mount/unmount
+- [x] **INFRA-01**: Plugin builds to single `dist/index.js` via Vite with host React externalization
+- [x] **INFRA-02**: Plugin uses Ship Studio plugin context API (shell.exec, openTerminal, showToast, openUrl)
+- [x] **INFRA-03**: CSS is scoped with `webflow-*` class prefix and injected/cleaned up on mount/unmount
 
 ## v2 Requirements
 
@@ -96,15 +96,15 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SETUP-03 | Phase 3 | Pending |
 | SETUP-04 | Phase 3 | Pending |
 | SETUP-05 | Phase 3 | Pending |
-| UI-01 | Phase 1 | Pending |
+| UI-01 | Phase 1 | Complete |
 | UI-02 | Phase 4 | Pending |
 | UI-03 | Phase 4 | Pending |
 | UI-04 | Phase 4 | Pending |
 | UI-05 | Phase 5 | Pending |
 | UI-06 | Phase 5 | Pending |
-| INFRA-01 | Phase 1 | Pending |
-| INFRA-02 | Phase 1 | Pending |
-| INFRA-03 | Phase 1 | Pending |
+| INFRA-01 | Phase 1 | Complete |
+| INFRA-02 | Phase 1 | Complete |
+| INFRA-03 | Phase 1 | Complete |
 
 **Coverage:**
 - v1 requirements: 23 total
