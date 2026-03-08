@@ -27,11 +27,11 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Project Setup
 
-- [ ] **SETUP-01**: Plugin lists user's Webflow sites via API and lets user select one to connect
+- [x] **SETUP-01**: Plugin lists user's Webflow sites via API and lets user select one to connect
 - [x] **SETUP-02**: Plugin provides a connection modal dialog for initial project setup flow
 - [x] **SETUP-03**: Plugin detects git remote and blocks setup until a GitHub remote exists
-- [ ] **SETUP-04**: Plugin auto-configures mount path by setting `basePath` and `assetPrefix` in the framework config file
-- [ ] **SETUP-05**: Plugin runs `webflow cloud init` to establish GitHub repo connection with Webflow Cloud
+- [x] **SETUP-04**: Plugin auto-configures mount path by setting `basePath` and `assetPrefix` in the framework config file
+- [x] **SETUP-05**: Plugin runs `webflow cloud init` to establish GitHub repo connection with Webflow Cloud
 
 ### Toolbar & State
 
@@ -91,11 +91,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FRMK-01 | Phase 3 | Complete |
 | FRMK-02 | Phase 3 | Complete |
 | FRMK-03 | Phase 3 | Complete |
-| SETUP-01 | Phase 3 | Pending |
+| SETUP-01 | Phase 3 | Complete |
 | SETUP-02 | Phase 3 | Complete |
 | SETUP-03 | Phase 3 | Complete |
-| SETUP-04 | Phase 3 | Pending |
-| SETUP-05 | Phase 3 | Pending |
+| SETUP-04 | Phase 3 | Complete |
+| SETUP-05 | Phase 3 | Complete |
 | UI-01 | Phase 1 | Complete |
 | UI-02 | Phase 4 | Pending |
 | UI-03 | Phase 4 | Pending |
