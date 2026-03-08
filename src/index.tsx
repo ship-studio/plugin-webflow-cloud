@@ -867,8 +867,147 @@ function FrameworkStep({ shell, onNext }: {
 }
 
 // =============================================================================
-// Git Check Step (Step 2) -- placeholder, implemented in Task 2
+// Git Check Step (Step 2)
 // =============================================================================
+
+type GitCheckResult = {
+  status: 'loading' | 'success' | 'error';
+  remoteUrl?: string;
+  message?: string;
+};
+
+function GitCheckStep({ shell, onNext, onBack }: {
+  shell: PluginContextValue['shell'];
+  onNext: () => void;
+  onBack: () => void;
+}) {
+  const [result, setResult] = useState<GitCheckResult>({ status: 'loading' });
+  const mountedRef = useRef(true);
+
+  const runCheck = useCallback(async () => {
+    setResult({ status: 'loading' });
+
+    const remoteResult = await shell.exec('git', ['remote', '-v']);
+    if (!mountedRef.current) return;
+
+    if (remoteResult.exit_code !== 0) {
+      setResult({
+        status: 'error',
+        message: 'Not a git repository. Initialize with: git init',
+      });
+      return;
+    }
+
+    const lines = remoteResult.stdout.split('\n').filter((l) => l.trim());
+
+    // Look for a GitHub remote
+    const githubLine = lines.find((l) => l.includes('github.com'));
+
+    if (githubLine) {
+      // Extract URL from the line (format: "origin\turl (fetch/push)")
+      const urlMatch = githubLine.match(/\t(.+)\s+\(/);
+      const url = urlMatch ? urlMatch[1] : 'github.com';
+      setResult({
+        status: 'success',
+        remoteUrl: url,
+        message: `GitHub remote found: ${url}`,
+      });
+      return;
+    }
+
+    // No GitHub remote -- check for specific providers
+    const hasGitlab = lines.some((l) => l.includes('gitlab.com'));
+    const hasBitbucket = lines.some((l) => l.includes('bitbucket.org'));
+
+    if (hasGitlab) {
+      setResult({
+        status: 'error',
+        message: 'Webflow Cloud requires a GitHub repository. Your remote points to GitLab. Push your code to GitHub and add a GitHub remote.',
+      });
+      return;
+    }
+
+    if (hasBitbucket) {
+      setResult({
+        status: 'error',
+        message: 'Webflow Cloud requires a GitHub repository. Your remote points to Bitbucket. Push your code to GitHub and add a GitHub remote.',
+      });
+      return;
+    }
+
+    // No remote at all, or non-GitHub remote
+    if (lines.length === 0) {
+      setResult({
+        status: 'error',
+        message: 'No git remote found. Add one with: git remote add origin https://github.com/your-user/your-repo.git',
+      });
+    } else {
+      setResult({
+        status: 'error',
+        message: 'No GitHub remote found. Add one with: git remote add origin https://github.com/your-user/your-repo.git',
+      });
+    }
+  }, [shell]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    runCheck();
+    return () => { mountedRef.current = false; };
+  }, [runCheck]);
+
+  return (
+    <div>
+      {result.status === 'loading' && (
+        <div className="webflow-check-status">Checking git remote...</div>
+      )}
+
+      {result.status === 'error' && (
+        <>
+          <div className="webflow-warning-banner">{result.message}</div>
+          <div className="webflow-wizard-footer">
+            <button className="webflow-btn" onClick={onBack}>Back</button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="webflow-btn" onClick={runCheck}>Re-check</button>
+              <button className="btn-primary" disabled>Next</button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {result.status === 'success' && (
+        <>
+          <div className="webflow-success-message">{result.message}</div>
+          <div className="webflow-wizard-footer">
+            <button className="webflow-btn" onClick={onBack}>Back</button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="webflow-btn" onClick={runCheck}>Re-check</button>
+              <button className="btn-primary" onClick={onNext}>Next</button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// =============================================================================
+// Connect Step (Step 3) -- Placeholder for Plan 02
+// =============================================================================
+
+function ConnectStep({ onBack }: { onBack: () => void }) {
+  return (
+    <div>
+      <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+        Connect your project to a Webflow site. This will open an interactive
+        terminal session to link your GitHub repository to Webflow Cloud.
+      </p>
+      <div className="webflow-wizard-footer">
+        <button className="webflow-btn" onClick={onBack}>Back</button>
+        <button className="btn-primary" disabled title="Implemented in Plan 02">Connect</button>
+      </div>
+    </div>
+  );
+}
 
 // =============================================================================
 // Setup Modal (3-Step Wizard)
@@ -898,22 +1037,10 @@ function SetupModal({ onClose, shell, actions, onConnected }: {
           <FrameworkStep shell={shell} onNext={handleNext} />
         )}
         {currentStep === 2 && (
-          <div>
-            <p className="webflow-placeholder-text">Git check step -- coming next.</p>
-            <div className="webflow-wizard-footer">
-              <button className="webflow-btn" onClick={handleBack}>Back</button>
-              <button className="btn-primary" disabled>Next</button>
-            </div>
-          </div>
+          <GitCheckStep shell={shell} onNext={handleNext} onBack={handleBack} />
         )}
         {currentStep === 3 && (
-          <div>
-            <p className="webflow-placeholder-text">Connect to Webflow Cloud</p>
-            <div className="webflow-wizard-footer">
-              <button className="webflow-btn" onClick={handleBack}>Back</button>
-              <button className="btn-primary" disabled>Connect</button>
-            </div>
-          </div>
+          <ConnectStep onBack={handleBack} />
         )}
       </div>
     </PlaceholderModal>

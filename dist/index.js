@@ -665,6 +665,100 @@ WEOF`]);
     ] })
   ] });
 }
+function GitCheckStep({ shell, onNext, onBack }) {
+  const [result, setResult] = useState({ status: "loading" });
+  const mountedRef = useRef(true);
+  const runCheck = useCallback(async () => {
+    setResult({ status: "loading" });
+    const remoteResult = await shell.exec("git", ["remote", "-v"]);
+    if (!mountedRef.current) return;
+    if (remoteResult.exit_code !== 0) {
+      setResult({
+        status: "error",
+        message: "Not a git repository. Initialize with: git init"
+      });
+      return;
+    }
+    const lines = remoteResult.stdout.split("\n").filter((l) => l.trim());
+    const githubLine = lines.find((l) => l.includes("github.com"));
+    if (githubLine) {
+      const urlMatch = githubLine.match(/\t(.+)\s+\(/);
+      const url = urlMatch ? urlMatch[1] : "github.com";
+      setResult({
+        status: "success",
+        remoteUrl: url,
+        message: `GitHub remote found: ${url}`
+      });
+      return;
+    }
+    const hasGitlab = lines.some((l) => l.includes("gitlab.com"));
+    const hasBitbucket = lines.some((l) => l.includes("bitbucket.org"));
+    if (hasGitlab) {
+      setResult({
+        status: "error",
+        message: "Webflow Cloud requires a GitHub repository. Your remote points to GitLab. Push your code to GitHub and add a GitHub remote."
+      });
+      return;
+    }
+    if (hasBitbucket) {
+      setResult({
+        status: "error",
+        message: "Webflow Cloud requires a GitHub repository. Your remote points to Bitbucket. Push your code to GitHub and add a GitHub remote."
+      });
+      return;
+    }
+    if (lines.length === 0) {
+      setResult({
+        status: "error",
+        message: "No git remote found. Add one with: git remote add origin https://github.com/your-user/your-repo.git"
+      });
+    } else {
+      setResult({
+        status: "error",
+        message: "No GitHub remote found. Add one with: git remote add origin https://github.com/your-user/your-repo.git"
+      });
+    }
+  }, [shell]);
+  useEffect(() => {
+    mountedRef.current = true;
+    runCheck();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [runCheck]);
+  return /* @__PURE__ */ jsxs("div", { children: [
+    result.status === "loading" && /* @__PURE__ */ jsx("div", { className: "webflow-check-status", children: "Checking git remote..." }),
+    result.status === "error" && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("div", { className: "webflow-warning-banner", children: result.message }),
+      /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+        /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onBack, children: "Back" }),
+        /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 8 }, children: [
+          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: runCheck, children: "Re-check" }),
+          /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, children: "Next" })
+        ] })
+      ] })
+    ] }),
+    result.status === "success" && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("div", { className: "webflow-success-message", children: result.message }),
+      /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+        /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onBack, children: "Back" }),
+        /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 8 }, children: [
+          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: runCheck, children: "Re-check" }),
+          /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: onNext, children: "Next" })
+        ] })
+      ] })
+    ] })
+  ] });
+}
+function ConnectStep({ onBack }) {
+  return /* @__PURE__ */ jsxs("div", { children: [
+    /* @__PURE__ */ jsx("p", { style: { fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }, children: "Connect your project to a Webflow site. This will open an interactive terminal session to link your GitHub repository to Webflow Cloud." }),
+    /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+      /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onBack, children: "Back" }),
+      /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, title: "Implemented in Plan 02", children: "Connect" })
+    ] })
+  ] });
+}
 function SetupModal({ onClose, shell, actions, onConnected }) {
   const [currentStep, setCurrentStep] = useState(1);
   const handleNext = useCallback(() => {
@@ -677,20 +771,8 @@ function SetupModal({ onClose, shell, actions, onConnected }) {
     /* @__PURE__ */ jsx(StepIndicator, { currentStep }),
     /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-body", children: [
       currentStep === 1 && /* @__PURE__ */ jsx(FrameworkStep, { shell, onNext: handleNext }),
-      currentStep === 2 && /* @__PURE__ */ jsxs("div", { children: [
-        /* @__PURE__ */ jsx("p", { className: "webflow-placeholder-text", children: "Git check step -- coming next." }),
-        /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
-          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: handleBack, children: "Back" }),
-          /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, children: "Next" })
-        ] })
-      ] }),
-      currentStep === 3 && /* @__PURE__ */ jsxs("div", { children: [
-        /* @__PURE__ */ jsx("p", { className: "webflow-placeholder-text", children: "Connect to Webflow Cloud" }),
-        /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
-          /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: handleBack, children: "Back" }),
-          /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, children: "Connect" })
-        ] })
-      ] })
+      currentStep === 2 && /* @__PURE__ */ jsx(GitCheckStep, { shell, onNext: handleNext, onBack: handleBack }),
+      currentStep === 3 && /* @__PURE__ */ jsx(ConnectStep, { onBack: handleBack })
     ] })
   ] });
 }
