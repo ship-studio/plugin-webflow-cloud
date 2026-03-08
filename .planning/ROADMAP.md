@@ -59,12 +59,11 @@ Plans:
   3. User can select from their Webflow sites in a setup modal and the plugin auto-configures basePath and assetPrefix in the framework config to match the mount path
   4. Plugin blocks setup when no GitHub remote is detected and tells the user what to do
   5. Plugin runs `webflow cloud init` to connect the GitHub repo to Webflow Cloud, completing the setup flow
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 03-01: TBD
-- [ ] 03-02: TBD
-- [ ] 03-03: TBD
+- [ ] 03-01-PLAN.md — Wizard shell with step indicator, framework detection (Step 1), and git remote check (Step 2)
+- [ ] 03-02-PLAN.md — Connect via cloud init (Step 3), mount path auto-configuration, and connected state detection
 
 ### Phase 4: Connected State UX
 **Goal**: Users have a functional connected-state experience with dashboard access, site URL display, and the ability to disconnect
@@ -100,7 +99,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5
 |-------|----------------|--------|-----------|
 | 1. Plugin Skeleton | 0/1 | Not started | - |
 | 2. CLI Detection + Authentication | 0/1 | Not started | - |
-| 3. Framework Detection + Project Setup | 0/3 | Not started | - |
+| 3. Framework Detection + Project Setup | 0/2 | Not started | - |
 | 4. Connected State UX | 0/1 | Not started | - |
 | 5. State Persistence + Polish | 0/1 | Not started | - |
 
