@@ -1495,20 +1495,41 @@ function SetupModal({ onClose, shell, actions, onConnected }: {
 // Connected Dropdown
 // =============================================================================
 
-function ConnectedDropdown({ siteId, dashboardUrl, siteUrl, mountPath, onDisconnect, onLogout }: {
+function ConnectedDropdown({ siteId, dashboardUrl, siteUrl, mountPath, onDisconnect, onLogout, mismatchDetected, onReconnect }: {
   siteId: string | null;
   dashboardUrl: string | null;
   siteUrl: string | null;
   mountPath: string | null;
   onDisconnect: () => void;
   onLogout: () => void;
+  mismatchDetected: boolean;
+  onReconnect: () => void;
 }) {
   const { actions } = usePluginContext();
   const displayUrl = siteUrl || mountPath || 'Connected';
+  const [mismatchDismissed, setMismatchDismissed] = useState(false);
 
   return (
     <div className="webflow-dropdown">
       <div className="webflow-dropdown-inner">
+        {mismatchDetected && !mismatchDismissed && (
+          <div className="webflow-warning-banner" style={{ margin: '4px 8px 4px 8px', fontSize: 11, position: 'relative', paddingRight: 20 }}>
+            <span>You may be logged in with a different Webflow account than the one used to connect this project. </span>
+            <button
+              onClick={(e) => { e.stopPropagation(); onReconnect(); }}
+              style={{ background: 'none', border: 'none', color: 'rgb(249, 115, 22)', cursor: 'pointer', padding: 0, fontSize: 11, textDecoration: 'underline', fontWeight: 500 }}
+            >
+              Reconnect
+            </button>
+            <button
+              onClick={(e) => { e.stopPropagation(); setMismatchDismissed(true); }}
+              style={{ position: 'absolute', top: 4, right: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontSize: 12, lineHeight: 1, color: 'rgb(249, 115, 22)', opacity: 0.7 }}
+              title="Dismiss"
+            >
+              x
+            </button>
+          </div>
+        )}
         <button
           className="webflow-dropdown-item"
           onClick={() => siteUrl && actions.openUrl('https://' + siteUrl)}
@@ -1553,7 +1574,7 @@ function ConnectedDropdown({ siteId, dashboardUrl, siteUrl, mountPath, onDisconn
 
 function WebflowToolbar() {
   const ctx = usePluginContext();
-  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
+  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath, mismatchDetected, setMismatchDetected } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
   const [showModal, setShowModal] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -1600,10 +1621,44 @@ function WebflowToolbar() {
     setDashboardUrl(null);
     setSiteDomain(null);
     setMountPath(null);
-    await ctx.storage.write({ webflowState: 'not-linked', webflowSiteId: siteId, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
+    setMismatchDetected(false);
+    await ctx.storage.write({ webflowState: 'not-linked', webflowSiteId: siteId, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: null, cachedAt: Date.now() });
 
     ctx.actions.showToast('Disconnected from Webflow Cloud', 'success');
-  }, [ctx.shell, ctx.storage, ctx.actions, setState, siteId, setDashboardUrl, setSiteDomain, setMountPath]);
+  }, [ctx.shell, ctx.storage, ctx.actions, setState, siteId, setDashboardUrl, setSiteDomain, setMountPath, setMismatchDetected]);
+
+  const handleReconnect = useCallback(async () => {
+    // Set state immediately to avoid race condition
+    setState('not-linked');
+    setShowDropdown(false);
+
+    // Clean webflow.json: remove projectId and mountPath, preserve framework
+    try {
+      const wfResult = await ctx.shell.exec('cat', ['webflow.json']);
+      if (wfResult.exit_code === 0) {
+        const config = JSON.parse(wfResult.stdout);
+        if (config?.cloud) {
+          delete config.cloud.projectId;
+          if (config.cloud.mountPath) delete config.cloud.mountPath;
+          // Preserve config.cloud.framework
+        }
+        const jsonContent = JSON.stringify(config, null, 2);
+        await ctx.shell.exec('sh', ['-c', `cat > webflow.json << 'WEOF'\n${jsonContent}\nWEOF`]);
+      }
+    } catch {
+      // webflow.json may not exist, ignore
+    }
+
+    // Clear connected-state values and mismatch
+    setDashboardUrl(null);
+    setSiteDomain(null);
+    setMountPath(null);
+    setMismatchDetected(false);
+    await ctx.storage.write({ webflowState: 'not-linked', webflowSiteId: siteId, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: null, cachedAt: Date.now() });
+
+    // Open SetupModal after all async operations complete
+    setShowModal(true);
+  }, [ctx.shell, ctx.storage, setState, siteId, setDashboardUrl, setSiteDomain, setMountPath, setMismatchDetected]);
 
   // Inject CSS on mount, remove on unmount
   useEffect(() => {
@@ -1724,7 +1779,7 @@ function WebflowToolbar() {
         <WebflowIcon />
         <ConnectedDot />
       </button>
-      {showDropdown && <ConnectedDropdown siteId={siteId} dashboardUrl={dashboardUrl} siteUrl={siteDomain && mountPath ? siteDomain + mountPath : siteDomain || null} mountPath={mountPath} onDisconnect={handleDisconnect} onLogout={handleLogout} />}
+      {showDropdown && <ConnectedDropdown siteId={siteId} dashboardUrl={dashboardUrl} siteUrl={siteDomain && mountPath ? siteDomain + mountPath : siteDomain || null} mountPath={mountPath} onDisconnect={handleDisconnect} onLogout={handleLogout} mismatchDetected={mismatchDetected} onReconnect={handleReconnect} />}
     </div>
   );
 }
