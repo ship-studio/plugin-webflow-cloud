@@ -80,6 +80,18 @@ type WebflowState = 'loading' | 'not-installed' | 'not-authenticated' | 'not-lin
 const WEBFLOW_STATES: WebflowState[] = ['loading', 'not-installed', 'not-authenticated', 'not-linked', 'connected'];
 
 // =============================================================================
+// Token Hashing Helper
+// =============================================================================
+
+async function hashToken(token: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(token);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// =============================================================================
 // Webflow Status Hook
 // =============================================================================
 
@@ -94,15 +106,24 @@ function useWebflowStatus(
   const [dashboardUrl, setDashboardUrl] = useState<string | null>(null);
   const [siteDomain, setSiteDomain] = useState<string | null>(null);
   const [mountPath, setMountPath] = useState<string | null>(null);
+  const [mismatchDetected, setMismatchDetected] = useState(false);
   const mountedRef = useRef(true);
 
   const checkStatus = useCallback(async () => {
+    // Read cached storage to preserve connectedTokenHash across state transitions
+    let cachedTokenHash: string | undefined;
+    try {
+      const cached = await storage.read();
+      cachedTokenHash = cached.connectedTokenHash as string | undefined;
+    } catch {
+      // No cached state
+    }
     // 1. Check CLI installed
     const versionResult = await shell.exec('webflow', ['--version']);
     if (!mountedRef.current) return;
     if (versionResult.exit_code !== 0) {
       setState('not-installed');
-      await storage.write({ webflowState: 'not-installed', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
+      await storage.write({ webflowState: 'not-installed', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
       return;
     }
 
@@ -115,7 +136,7 @@ function useWebflowStatus(
     if (!hasToken) {
       setState('not-authenticated');
       setSiteId(null);
-      await storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
+      await storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
       return;
     }
 
@@ -139,7 +160,28 @@ function useWebflowStatus(
           setSiteDomain(connSiteDomain);
           setMountPath(connMountPath);
           setState('connected');
-          await storage.write({ webflowState: 'connected', webflowSiteId: parsedSiteId, dashboardUrl: connDashboardUrl, siteDomain: connSiteDomain, mountPath: connMountPath, cachedAt: Date.now() });
+
+          // Token hash comparison for mismatch detection
+          const tokenMatch = envResult.stdout.match(/WEBFLOW_SITE_API_TOKEN=["']?(\S+?)["']?\s*$/m);
+          const tokenValue = tokenMatch ? tokenMatch[1] : null;
+          let hashToStore = cachedTokenHash || null;
+
+          if (tokenValue) {
+            const currentHash = await hashToken(tokenValue);
+            if (cachedTokenHash && cachedTokenHash !== currentHash) {
+              setMismatchDetected(true);
+            } else {
+              setMismatchDetected(false);
+            }
+            // On first connect (no stored hash), store the current hash
+            if (!cachedTokenHash) {
+              hashToStore = currentHash;
+            }
+          } else {
+            setMismatchDetected(false);
+          }
+
+          await storage.write({ webflowState: 'connected', webflowSiteId: parsedSiteId, dashboardUrl: connDashboardUrl, siteDomain: connSiteDomain, mountPath: connMountPath, connectedTokenHash: hashToStore, cachedAt: Date.now() });
           return;
         }
       }
@@ -149,7 +191,7 @@ function useWebflowStatus(
 
     if (!mountedRef.current) return;
     setState('not-linked');
-    await storage.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
+    await storage.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
   }, [shell, storage]);
 
   // On mount: restore cached state, then verify in background
@@ -188,7 +230,7 @@ function useWebflowStatus(
     };
   }, [storage, checkStatus]);
 
-  return { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath };
+  return { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath, mismatchDetected, setMismatchDetected };
 }
 
 // =============================================================================
@@ -1527,7 +1569,7 @@ function WebflowToolbar() {
     setSiteDomain(null);
     setMountPath(null);
     setShowDropdown(false);
-    await ctx.storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
+    await ctx.storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: null, cachedAt: Date.now() });
   }, [ctx.shell, ctx.storage, setState, setSiteId, setDashboardUrl, setSiteDomain, setMountPath]);
 
   const handleDisconnect = useCallback(async () => {
