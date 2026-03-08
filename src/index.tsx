@@ -122,7 +122,23 @@ function useWebflowStatus(
     if (!mountedRef.current) return;
     setSiteId(parsedSiteId);
 
-    // 4. Set state to not-linked (Phase 3 will add further checks for full "connected")
+    // 4. Check webflow.json for cloud.projectId to distinguish connected from not-linked
+    try {
+      const wfResult = await shell.exec('cat', ['webflow.json']);
+      if (!mountedRef.current) return;
+      if (wfResult.exit_code === 0) {
+        const config = JSON.parse(wfResult.stdout);
+        if (config?.cloud?.projectId) {
+          setState('connected');
+          await storage.write({ webflowState: 'connected', webflowSiteId: parsedSiteId, cachedAt: Date.now() });
+          return;
+        }
+      }
+    } catch {
+      // webflow.json missing or malformed -- fall through to not-linked
+    }
+
+    if (!mountedRef.current) return;
     setState('not-linked');
     await storage.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, cachedAt: Date.now() });
   }, [shell, storage]);
@@ -1578,7 +1594,7 @@ function WebflowToolbar() {
         >
           <WebflowIcon />
         </button>
-        {showModal && <SetupModal onClose={() => setShowModal(false)} shell={ctx.shell} actions={ctx.actions} onConnected={() => checkStatus()} />}
+        {showModal && <SetupModal onClose={() => setShowModal(false)} shell={ctx.shell} actions={ctx.actions} onConnected={() => { setShowModal(false); checkStatus(); }} />}
       </>
     );
   }

@@ -31,6 +31,7 @@ function useWebflowStatus(shell, storage, _project) {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const mountedRef = useRef(true);
   const checkStatus = useCallback(async () => {
+    var _a;
     const versionResult = await shell.exec("webflow", ["--version"]);
     if (!mountedRef.current) return;
     if (versionResult.exit_code !== 0) {
@@ -51,6 +52,20 @@ function useWebflowStatus(shell, storage, _project) {
     const parsedSiteId = siteIdMatch ? siteIdMatch[1] : null;
     if (!mountedRef.current) return;
     setSiteId(parsedSiteId);
+    try {
+      const wfResult = await shell.exec("cat", ["webflow.json"]);
+      if (!mountedRef.current) return;
+      if (wfResult.exit_code === 0) {
+        const config = JSON.parse(wfResult.stdout);
+        if ((_a = config == null ? void 0 : config.cloud) == null ? void 0 : _a.projectId) {
+          setState("connected");
+          await storage.write({ webflowState: "connected", webflowSiteId: parsedSiteId, cachedAt: Date.now() });
+          return;
+        }
+      }
+    } catch {
+    }
+    if (!mountedRef.current) return;
     setState("not-linked");
     await storage.write({ webflowState: "not-linked", webflowSiteId: parsedSiteId, cachedAt: Date.now() });
   }, [shell, storage]);
@@ -1217,7 +1232,10 @@ function WebflowToolbar() {
           children: /* @__PURE__ */ jsx(WebflowIcon, {})
         }
       ),
-      showModal && /* @__PURE__ */ jsx(SetupModal, { onClose: () => setShowModal(false), shell: ctx.shell, actions: ctx.actions, onConnected: () => checkStatus() })
+      showModal && /* @__PURE__ */ jsx(SetupModal, { onClose: () => setShowModal(false), shell: ctx.shell, actions: ctx.actions, onConnected: () => {
+        setShowModal(false);
+        checkStatus();
+      } })
     ] });
   }
   return /* @__PURE__ */ jsxs(
