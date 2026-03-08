@@ -17,6 +17,7 @@ interface PluginContextValue {
     refreshGitStatus: () => void;
     refreshBranches: () => void;
     focusTerminal: () => void;
+    openTerminal: (command: string, args: string[], options?: { title?: string }) => Promise<number | null>;
     openUrl: (url: string) => void;
   };
   shell: {
@@ -77,6 +78,90 @@ export function useTheme() {
 type WebflowState = 'loading' | 'not-installed' | 'not-authenticated' | 'not-linked' | 'connected';
 
 const WEBFLOW_STATES: WebflowState[] = ['loading', 'not-installed', 'not-authenticated', 'not-linked', 'connected'];
+
+// =============================================================================
+// Webflow Status Hook
+// =============================================================================
+
+function useWebflowStatus(
+  shell: PluginContextValue['shell'],
+  storage: PluginContextValue['storage'],
+  _project: PluginContextValue['project']
+) {
+  const [state, setState] = useState<WebflowState>('loading');
+  const [siteId, setSiteId] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const mountedRef = useRef(true);
+
+  const checkStatus = useCallback(async () => {
+    // 1. Check CLI installed
+    const versionResult = await shell.exec('webflow', ['--version']);
+    if (!mountedRef.current) return;
+    if (versionResult.exit_code !== 0) {
+      setState('not-installed');
+      await storage.write({ webflowState: 'not-installed', webflowSiteId: null, cachedAt: Date.now() });
+      return;
+    }
+
+    // 2. Check auth via .env file
+    const envResult = await shell.exec('cat', ['.env']);
+    if (!mountedRef.current) return;
+    const hasToken = envResult.exit_code === 0 &&
+      envResult.stdout.includes('WEBFLOW_SITE_API_TOKEN=');
+
+    if (!hasToken) {
+      setState('not-authenticated');
+      setSiteId(null);
+      await storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, cachedAt: Date.now() });
+      return;
+    }
+
+    // 3. Parse site ID if present
+    const siteIdMatch = envResult.stdout.match(/WEBFLOW_SITE_ID=(\S+)/);
+    const parsedSiteId = siteIdMatch ? siteIdMatch[1] : null;
+    if (!mountedRef.current) return;
+    setSiteId(parsedSiteId);
+
+    // 4. Set state to not-linked (Phase 3 will add further checks for full "connected")
+    setState('not-linked');
+    await storage.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, cachedAt: Date.now() });
+  }, [shell, storage]);
+
+  // On mount: restore cached state, then verify in background
+  useEffect(() => {
+    mountedRef.current = true;
+    let cancelled = false;
+
+    const init = async () => {
+      // Read cached state for fast startup
+      try {
+        const cached = await storage.read();
+        if (!cancelled && cached.webflowState) {
+          setState(cached.webflowState as WebflowState);
+          if (cached.webflowSiteId) {
+            setSiteId(cached.webflowSiteId as string);
+          }
+        }
+      } catch {
+        // No cached state, stay loading
+      }
+
+      // Verify in background
+      if (!cancelled) {
+        await checkStatus();
+      }
+    };
+
+    init();
+
+    return () => {
+      cancelled = true;
+      mountedRef.current = false;
+    };
+  }, [storage, checkStatus]);
+
+  return { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId };
+}
 
 // =============================================================================
 // CSS
@@ -459,7 +544,8 @@ function ConnectedDropdown() {
 // =============================================================================
 
 function WebflowToolbar() {
-  const [state, setState] = useState<WebflowState>('loading');
+  const ctx = usePluginContext();
+  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
   const [showModal, setShowModal] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -472,12 +558,6 @@ function WebflowToolbar() {
     return () => {
       style.remove();
     };
-  }, []);
-
-  // Simulate state check on mount (Phase 1: brief loading then default to not-installed)
-  useEffect(() => {
-    const timer = setTimeout(() => setState('not-installed'), 500);
-    return () => clearTimeout(timer);
   }, []);
 
   // Dev state cycling: Alt+click cycles through all states
@@ -564,7 +644,7 @@ function WebflowToolbar() {
             }
             setShowModal(true);
           }}
-          title="Connect to Webflow Cloud"
+          title={`Webflow: ${siteId || 'Authenticated'}`}
         >
           <WebflowIcon />
         </button>
@@ -583,7 +663,7 @@ function WebflowToolbar() {
       <button
         className="toolbar-icon-btn webflow-button webflow-button-connected"
         onClick={handleDevCycle}
-        title="Webflow Cloud: Connected"
+        title={`Webflow: ${siteId || 'Connected'}`}
       >
         <WebflowIcon />
         <ConnectedDot />
