@@ -39,8 +39,8 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **UI-02**: Connected state dropdown shows dashboard link for deployment status monitoring
 - [x] **UI-03**: Connected state dropdown shows the site's mount path URL (e.g., `mysite.webflow.io/app`)
 - [x] **UI-04**: User can disconnect project and reset to not-linked state
-- [ ] **UI-05**: Plugin detects account mismatch (different user than who connected) and shows warning
-- [ ] **UI-06**: Plugin persists connection state and restores it on reload
+- [x] **UI-05**: Plugin detects account mismatch (different user than who connected) and shows warning
+- [x] **UI-06**: Plugin persists connection state and restores it on reload
 
 ### Infrastructure
 
@@ -100,8 +100,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | UI-02 | Phase 4 | Complete |
 | UI-03 | Phase 4 | Complete |
 | UI-04 | Phase 4 | Complete |
-| UI-05 | Phase 5 | Pending |
-| UI-06 | Phase 5 | Pending |
+| UI-05 | Phase 5 | Complete |
+| UI-06 | Phase 5 | Complete |
 | INFRA-01 | Phase 1 | Complete |
 | INFRA-02 | Phase 1 | Complete |
 | INFRA-03 | Phase 1 | Complete |

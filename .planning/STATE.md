@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: completed
-stopped_at: Phase 5 context gathered
-last_updated: "2026-03-08T13:13:31.582Z"
+stopped_at: Completed 05-01-PLAN.md
+last_updated: "2026-03-08T13:26:48.971Z"
 last_activity: 2026-03-08 -- Phase 4 Plan 1 executed
 progress:
   total_phases: 5
-  completed_phases: 4
-  total_plans: 5
-  completed_plans: 5
+  completed_phases: 5
+  total_plans: 6
+  completed_plans: 6
   percent: 100
 ---
 
@@ -21,23 +21,23 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-08)
 
 **Core value:** Developers can connect their Ship Studio project to Webflow Cloud and deploy with one click, without leaving the IDE.
-**Current focus:** Phase 4: Connected State UX
+**Current focus:** Phase 5: State Persistence & Polish
 
 ## Current Position
 
-Phase: 4 of 5 (Connected State UX) -- COMPLETE
+Phase: 5 of 5 (State Persistence & Polish) -- COMPLETE
 Plan: 1 of 1 in current phase (ALL COMPLETE)
-Status: Phase 4 complete, ready for Phase 5
-Last activity: 2026-03-08 -- Phase 4 Plan 1 executed
+Status: All phases complete
+Last activity: 2026-03-08 -- Phase 5 Plan 1 executed
 
 Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 5
+- Total plans completed: 6
 - Average duration: 4min
-- Total execution time: 0.35 hours
+- Total execution time: 0.38 hours
 
 **By Phase:**
 
@@ -54,6 +54,7 @@ Progress: [██████████] 100%
 
 *Updated after each plan completion*
 | Phase 04 P01 | 3min | 2 tasks | 1 files |
+| Phase 05 P01 | 2min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -77,6 +78,9 @@ Recent decisions affecting current work:
 - Dashboard URL fallback constructed from siteId when not in webflow.json
 - Disconnect uses window.confirm, sets state before async cleanup to avoid race conditions
 - Disconnect preserves cloud.framework in webflow.json while removing projectId and mountPath
+- [Phase 05]: mismatchDetected is a boolean flag alongside connected state, not a new state machine value
+- [Phase 05]: connectedTokenHash cleared on logout/disconnect/reconnect for fresh hash on next connect
+- [Phase 05]: Warning dismiss is per-session (React state) so it reappears on reload if mismatch persists
 
 ### Pending Todos
 
@@ -90,6 +94,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-03-08T13:13:31.579Z
-Stopped at: Phase 5 context gathered
-Resume file: .planning/phases/05-state-persistence-polish/05-CONTEXT.md
+Last session: 2026-03-08T13:26:48.969Z
+Stopped at: Completed 05-01-PLAN.md
+Resume file: None
