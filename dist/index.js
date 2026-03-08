@@ -1,5 +1,5 @@
 import { jsx, jsxs, Fragment } from "data:text/javascript,export const jsx=window.__SHIPSTUDIO_REACT__.createElement;export const jsxs=window.__SHIPSTUDIO_REACT__.createElement;export const Fragment=window.__SHIPSTUDIO_REACT__.Fragment;";
-import { useState, useEffect, useCallback } from "data:text/javascript,export default window.__SHIPSTUDIO_REACT__;export const useState=window.__SHIPSTUDIO_REACT__.useState;export const useEffect=window.__SHIPSTUDIO_REACT__.useEffect;export const useCallback=window.__SHIPSTUDIO_REACT__.useCallback;export const useMemo=window.__SHIPSTUDIO_REACT__.useMemo;export const useRef=window.__SHIPSTUDIO_REACT__.useRef;export const useContext=window.__SHIPSTUDIO_REACT__.useContext;export const createElement=window.__SHIPSTUDIO_REACT__.createElement;export const Fragment=window.__SHIPSTUDIO_REACT__.Fragment;";
+import { useState, useCallback, useEffect, useRef } from "data:text/javascript,export default window.__SHIPSTUDIO_REACT__;export const useState=window.__SHIPSTUDIO_REACT__.useState;export const useEffect=window.__SHIPSTUDIO_REACT__.useEffect;export const useCallback=window.__SHIPSTUDIO_REACT__.useCallback;export const useMemo=window.__SHIPSTUDIO_REACT__.useMemo;export const useRef=window.__SHIPSTUDIO_REACT__.useRef;export const useContext=window.__SHIPSTUDIO_REACT__.useContext;export const createElement=window.__SHIPSTUDIO_REACT__.createElement;export const Fragment=window.__SHIPSTUDIO_REACT__.Fragment;";
 function usePluginContext() {
   const React = window.__SHIPSTUDIO_REACT__;
   const CtxRef = window.__SHIPSTUDIO_PLUGIN_CONTEXT_REF__;
@@ -25,6 +25,61 @@ function useTheme() {
   return usePluginContext().theme;
 }
 const WEBFLOW_STATES = ["loading", "not-installed", "not-authenticated", "not-linked", "connected"];
+function useWebflowStatus(shell, storage, _project) {
+  const [state, setState] = useState("loading");
+  const [siteId, setSiteId] = useState(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const mountedRef = useRef(true);
+  const checkStatus = useCallback(async () => {
+    const versionResult = await shell.exec("webflow", ["--version"]);
+    if (!mountedRef.current) return;
+    if (versionResult.exit_code !== 0) {
+      setState("not-installed");
+      await storage.write({ webflowState: "not-installed", webflowSiteId: null, cachedAt: Date.now() });
+      return;
+    }
+    const envResult = await shell.exec("cat", [".env"]);
+    if (!mountedRef.current) return;
+    const hasToken = envResult.exit_code === 0 && envResult.stdout.includes("WEBFLOW_SITE_API_TOKEN=");
+    if (!hasToken) {
+      setState("not-authenticated");
+      setSiteId(null);
+      await storage.write({ webflowState: "not-authenticated", webflowSiteId: null, cachedAt: Date.now() });
+      return;
+    }
+    const siteIdMatch = envResult.stdout.match(/WEBFLOW_SITE_ID=(\S+)/);
+    const parsedSiteId = siteIdMatch ? siteIdMatch[1] : null;
+    if (!mountedRef.current) return;
+    setSiteId(parsedSiteId);
+    setState("not-linked");
+    await storage.write({ webflowState: "not-linked", webflowSiteId: parsedSiteId, cachedAt: Date.now() });
+  }, [shell, storage]);
+  useEffect(() => {
+    mountedRef.current = true;
+    let cancelled = false;
+    const init = async () => {
+      try {
+        const cached = await storage.read();
+        if (!cancelled && cached.webflowState) {
+          setState(cached.webflowState);
+          if (cached.webflowSiteId) {
+            setSiteId(cached.webflowSiteId);
+          }
+        }
+      } catch {
+      }
+      if (!cancelled) {
+        await checkStatus();
+      }
+    };
+    init();
+    return () => {
+      cancelled = true;
+      mountedRef.current = false;
+    };
+  }, [storage, checkStatus]);
+  return { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId };
+}
 const WEBFLOW_CSS = `
 @keyframes webflow-pulse {
   0%, 100% { opacity: 0.4; }
@@ -221,6 +276,44 @@ const WEBFLOW_CSS = `
   color: var(--text-secondary);
   padding: 2px 0;
 }
+
+.webflow-warning-banner {
+  background: rgba(249, 115, 22, 0.1);
+  border: 1px solid rgba(249, 115, 22, 0.3);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #f97316;
+}
+
+.webflow-error-message {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.webflow-button-logging-in svg {
+  animation: webflow-pulse 1.5s ease-in-out infinite;
+}
+
+.webflow-error-paste {
+  display: block;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-top: 8px;
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  user-select: all;
+  cursor: text;
+}
 `;
 function WebflowIcon() {
   return /* @__PURE__ */ jsx("svg", { width: "14", height: "14", viewBox: "0 0 24 24", fill: "currentColor", children: /* @__PURE__ */ jsx("path", { d: "M17.802 8.56s-1.946 6.103-2.105 6.607a4778.8 4778.8 0 0 0-1.484-11.473c-3.316 0-5.089 2.36-6.026 4.851l-2.565 6.637c-.015-.476-.36-6.565-.36-6.565-.204-3.052-3-4.91-5.262-4.91l2.739 16.6c3.474-.015 5.347-2.361 6.328-4.852 0 0 2.09-5.398 2.176-5.643.015.23 1.5 10.494 1.5 10.494 3.488 0 5.362-2.202 6.37-4.606L24 3.708c-3.445 0-5.261 2.346-6.198 4.851Z" }) });
@@ -260,36 +353,104 @@ function PlaceholderModal({ title, children, onClose }) {
     /* @__PURE__ */ jsx("div", { className: "webflow-modal-body", children })
   ] }) });
 }
-function InstallModal({ onClose }) {
+function InstallModal({ onClose, onInstallComplete, shell }) {
+  const [lockFileWarning, setLockFileWarning] = useState(null);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    const checkLockFiles = async () => {
+      const yarnCheck = await shell.exec("test", ["-f", "yarn.lock"]);
+      if (!cancelled && yarnCheck.exit_code === 0) {
+        setLockFileWarning("yarn.lock");
+        return;
+      }
+      const pnpmCheck = await shell.exec("test", ["-f", "pnpm-lock.yaml"]);
+      if (!cancelled && pnpmCheck.exit_code === 0) {
+        setLockFileWarning("pnpm-lock.yaml");
+      }
+    };
+    checkLockFiles();
+    return () => {
+      cancelled = true;
+    };
+  }, [shell]);
+  const handleInstall = useCallback(async () => {
+    setInstalling(true);
+    setInstallError(null);
+    try {
+      const result = await shell.exec("npm", ["install", "-g", "@webflow/webflow-cli"]);
+      if (result.exit_code !== 0) {
+        const errorMsg = result.stderr || result.stdout || "Installation failed";
+        setInstallError(errorMsg);
+        return;
+      }
+      onInstallComplete();
+      onClose();
+    } catch (err) {
+      setInstallError(String(err));
+    } finally {
+      setInstalling(false);
+    }
+  }, [shell, onInstallComplete, onClose]);
   return /* @__PURE__ */ jsxs(PlaceholderModal, { title: "Install Webflow CLI", onClose, children: [
     /* @__PURE__ */ jsx("p", { children: "The Webflow CLI is required to connect your project to Webflow Cloud. Install it globally using npm:" }),
     /* @__PURE__ */ jsx("code", { children: "npm install -g @webflow/webflow-cli" }),
+    lockFileWarning && /* @__PURE__ */ jsxs("div", { className: "webflow-warning-banner", style: { marginTop: 12 }, children: [
+      "Found ",
+      /* @__PURE__ */ jsx("strong", { children: lockFileWarning }),
+      ". Webflow Cloud requires npm. Remove the lock file and run ",
+      /* @__PURE__ */ jsx("code", { style: { display: "inline", background: "none", border: "none", padding: 0, margin: 0, fontSize: "inherit", color: "inherit" }, children: "npm install" }),
+      " before installing the CLI."
+    ] }),
+    installError && /* @__PURE__ */ jsxs("div", { className: "webflow-error-message", children: [
+      /* @__PURE__ */ jsx("strong", { children: "Installation failed:" }),
+      " ",
+      installError,
+      /* @__PURE__ */ jsxs("span", { className: "webflow-error-paste", children: [
+        "I tried to install the Webflow CLI but got this error: ",
+        installError,
+        ". Can you help me install @webflow/webflow-cli globally?"
+      ] })
+    ] }),
     /* @__PURE__ */ jsxs("div", { className: "modal-actions", style: { marginTop: 20 }, children: [
-      /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onClose, children: "Cancel" }),
+      /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onClose, disabled: installing, children: "Cancel" }),
       /* @__PURE__ */ jsx(
         "button",
         {
           className: "btn-primary",
-          disabled: true,
-          title: "Available in Phase 2",
-          children: "Install CLI"
+          disabled: !!lockFileWarning || installing,
+          onClick: handleInstall,
+          children: installing ? "Installing..." : "Install CLI"
         }
       )
     ] })
   ] });
 }
-function AuthModal({ onClose }) {
+function AuthModal({ onClose, onAuthComplete, actions, setIsLoggingIn }) {
+  const [loggingIn, setLoggingIn] = useState(false);
+  const handleLogin = useCallback(async () => {
+    setLoggingIn(true);
+    setIsLoggingIn(true);
+    onClose();
+    try {
+      await actions.openTerminal("webflow", ["auth", "login"], { title: "Webflow Account" });
+      onAuthComplete();
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, [actions, onAuthComplete, onClose, setIsLoggingIn]);
   return /* @__PURE__ */ jsxs(PlaceholderModal, { title: "Log in to Webflow", onClose, children: [
-    /* @__PURE__ */ jsx("p", { children: "You need to authenticate with your Webflow account to connect your project to Webflow Cloud. This will open an interactive login session." }),
+    /* @__PURE__ */ jsx("p", { children: "You need to authenticate with your Webflow account to connect your project to Webflow Cloud. This will open an interactive login session in the terminal." }),
     /* @__PURE__ */ jsxs("div", { className: "modal-actions", style: { marginTop: 20 }, children: [
-      /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onClose, children: "Cancel" }),
+      /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onClose, disabled: loggingIn, children: "Cancel" }),
       /* @__PURE__ */ jsx(
         "button",
         {
           className: "btn-primary",
-          disabled: true,
-          title: "Available in Phase 2",
-          children: "Log In"
+          onClick: handleLogin,
+          disabled: loggingIn,
+          children: loggingIn ? "Opening terminal..." : "Log In"
         }
       )
     ] })
@@ -312,9 +473,9 @@ function SetupModal({ onClose }) {
     ] })
   ] });
 }
-function ConnectedDropdown() {
+function ConnectedDropdown({ siteId, onLogout }) {
   return /* @__PURE__ */ jsx("div", { className: "webflow-dropdown", children: /* @__PURE__ */ jsxs("div", { className: "webflow-dropdown-inner", children: [
-    /* @__PURE__ */ jsx("div", { className: "webflow-dropdown-item", children: /* @__PURE__ */ jsx("span", { className: "webflow-site-url", children: "mysite.webflow.io/app" }) }),
+    /* @__PURE__ */ jsx("div", { className: "webflow-dropdown-item", children: /* @__PURE__ */ jsx("span", { className: "webflow-site-url", children: siteId || "Connected" }) }),
     /* @__PURE__ */ jsx("div", { className: "webflow-dropdown-separator" }),
     /* @__PURE__ */ jsxs(
       "button",
@@ -333,20 +494,30 @@ function ConnectedDropdown() {
       "button",
       {
         className: "webflow-dropdown-item webflow-dropdown-action",
-        disabled: true,
-        title: "Available in Phase 4",
+        onClick: onLogout,
         children: [
           /* @__PURE__ */ jsx(DisconnectIcon, {}),
-          /* @__PURE__ */ jsx("span", { children: "Disconnect" })
+          /* @__PURE__ */ jsx("span", { children: "Log Out" })
         ]
       }
     )
   ] }) });
 }
 function WebflowToolbar() {
-  const [state, setState] = useState("loading");
+  const ctx = usePluginContext();
+  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
   const [showModal, setShowModal] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
+  const handleLogout = useCallback(async () => {
+    try {
+      await ctx.shell.exec("sh", ["-c", "grep -v '^WEBFLOW_' .env > .env.tmp && mv .env.tmp .env"]);
+    } catch {
+    }
+    setState("not-authenticated");
+    setSiteId(null);
+    setShowDropdown(false);
+    await ctx.storage.write({ webflowState: "not-authenticated", webflowSiteId: null, cachedAt: Date.now() });
+  }, [ctx.shell, ctx.storage, setState, setSiteId]);
   useEffect(() => {
     const style = document.createElement("style");
     style.setAttribute("data-webflow-plugin", "true");
@@ -355,10 +526,6 @@ function WebflowToolbar() {
     return () => {
       style.remove();
     };
-  }, []);
-  useEffect(() => {
-    const timer = setTimeout(() => setState("not-installed"), 500);
-    return () => clearTimeout(timer);
   }, []);
   const handleDevCycle = useCallback((e) => {
     if (e.altKey) {
@@ -402,7 +569,7 @@ function WebflowToolbar() {
           ]
         }
       ),
-      showModal && /* @__PURE__ */ jsx(InstallModal, { onClose: () => setShowModal(false) })
+      showModal && /* @__PURE__ */ jsx(InstallModal, { onClose: () => setShowModal(false), onInstallComplete: () => checkStatus(), shell: ctx.shell })
     ] });
   }
   if (state === "not-authenticated") {
@@ -410,7 +577,7 @@ function WebflowToolbar() {
       /* @__PURE__ */ jsx(
         "button",
         {
-          className: "toolbar-icon-btn webflow-button webflow-button-not-auth",
+          className: `toolbar-icon-btn webflow-button webflow-button-not-auth${isLoggingIn ? " webflow-button-logging-in" : ""}`,
           onClick: (e) => {
             if (e.altKey) {
               handleDevCycle(e);
@@ -418,11 +585,11 @@ function WebflowToolbar() {
             }
             setShowModal(true);
           },
-          title: "Log in to Webflow",
+          title: isLoggingIn ? "Logging in to Webflow..." : "Log in to Webflow",
           children: /* @__PURE__ */ jsx(WebflowIcon, {})
         }
       ),
-      showModal && /* @__PURE__ */ jsx(AuthModal, { onClose: () => setShowModal(false) })
+      showModal && /* @__PURE__ */ jsx(AuthModal, { onClose: () => setShowModal(false), onAuthComplete: () => checkStatus(), actions: ctx.actions, setIsLoggingIn })
     ] });
   }
   if (state === "not-linked") {
@@ -438,7 +605,7 @@ function WebflowToolbar() {
             }
             setShowModal(true);
           },
-          title: "Connect to Webflow Cloud",
+          title: `Webflow: ${siteId || "Authenticated"}`,
           children: /* @__PURE__ */ jsx(WebflowIcon, {})
         }
       ),
@@ -457,14 +624,14 @@ function WebflowToolbar() {
           {
             className: "toolbar-icon-btn webflow-button webflow-button-connected",
             onClick: handleDevCycle,
-            title: "Webflow Cloud: Connected",
+            title: `Webflow: ${siteId || "Connected"}`,
             children: [
               /* @__PURE__ */ jsx(WebflowIcon, {}),
               /* @__PURE__ */ jsx(ConnectedDot, {})
             ]
           }
         ),
-        showDropdown && /* @__PURE__ */ jsx(ConnectedDropdown, {})
+        showDropdown && /* @__PURE__ */ jsx(ConnectedDropdown, { siteId, onLogout: handleLogout })
       ]
     }
   );

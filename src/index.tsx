@@ -384,6 +384,10 @@ const WEBFLOW_CSS = `
   color: #ef4444;
 }
 
+.webflow-button-logging-in svg {
+  animation: webflow-pulse 1.5s ease-in-out infinite;
+}
+
 .webflow-error-paste {
   display: block;
   background: var(--bg-tertiary);
@@ -558,21 +562,42 @@ function InstallModal({ onClose, onInstallComplete, shell }: {
   );
 }
 
-function AuthModal({ onClose }: { onClose: () => void }) {
+function AuthModal({ onClose, onAuthComplete, actions, setIsLoggingIn }: {
+  onClose: () => void;
+  onAuthComplete: () => void;
+  actions: PluginContextValue['actions'];
+  setIsLoggingIn: (v: boolean) => void;
+}) {
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  const handleLogin = useCallback(async () => {
+    setLoggingIn(true);
+    setIsLoggingIn(true);
+    onClose();
+    try {
+      await actions.openTerminal('webflow', ['auth', 'login'], { title: 'Webflow Account' });
+      // Terminal closed -- re-check auth status
+      onAuthComplete();
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, [actions, onAuthComplete, onClose, setIsLoggingIn]);
+
   return (
     <PlaceholderModal title="Log in to Webflow" onClose={onClose}>
       <p>
         You need to authenticate with your Webflow account to connect your
-        project to Webflow Cloud. This will open an interactive login session.
+        project to Webflow Cloud. This will open an interactive login session
+        in the terminal.
       </p>
       <div className="modal-actions" style={{ marginTop: 20 }}>
-        <button className="webflow-btn" onClick={onClose}>Cancel</button>
+        <button className="webflow-btn" onClick={onClose} disabled={loggingIn}>Cancel</button>
         <button
           className="btn-primary"
-          disabled
-          title="Available in Phase 2"
+          onClick={handleLogin}
+          disabled={loggingIn}
         >
-          Log In
+          {loggingIn ? 'Opening terminal...' : 'Log In'}
         </button>
       </div>
     </PlaceholderModal>
@@ -605,12 +630,15 @@ function SetupModal({ onClose }: { onClose: () => void }) {
 // Connected Dropdown
 // =============================================================================
 
-function ConnectedDropdown() {
+function ConnectedDropdown({ siteId, onLogout }: {
+  siteId: string | null;
+  onLogout: () => void;
+}) {
   return (
     <div className="webflow-dropdown">
       <div className="webflow-dropdown-inner">
         <div className="webflow-dropdown-item">
-          <span className="webflow-site-url">mysite.webflow.io/app</span>
+          <span className="webflow-site-url">{siteId || 'Connected'}</span>
         </div>
         <div className="webflow-dropdown-separator" />
         <button
@@ -624,11 +652,10 @@ function ConnectedDropdown() {
         <div className="webflow-dropdown-separator" />
         <button
           className="webflow-dropdown-item webflow-dropdown-action"
-          disabled
-          title="Available in Phase 4"
+          onClick={onLogout}
         >
           <DisconnectIcon />
-          <span>Disconnect</span>
+          <span>Log Out</span>
         </button>
       </div>
     </div>
@@ -641,9 +668,21 @@ function ConnectedDropdown() {
 
 function WebflowToolbar() {
   const ctx = usePluginContext();
-  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
+  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
   const [showModal, setShowModal] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await ctx.shell.exec('sh', ['-c', "grep -v '^WEBFLOW_' .env > .env.tmp && mv .env.tmp .env"]);
+    } catch {
+      // .env may not exist, ignore
+    }
+    setState('not-authenticated');
+    setSiteId(null);
+    setShowDropdown(false);
+    await ctx.storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, cachedAt: Date.now() });
+  }, [ctx.shell, ctx.storage, setState, setSiteId]);
 
   // Inject CSS on mount, remove on unmount
   useEffect(() => {
@@ -710,7 +749,7 @@ function WebflowToolbar() {
     return (
       <>
         <button
-          className="toolbar-icon-btn webflow-button webflow-button-not-auth"
+          className={`toolbar-icon-btn webflow-button webflow-button-not-auth${isLoggingIn ? ' webflow-button-logging-in' : ''}`}
           onClick={(e) => {
             if (e.altKey) {
               handleDevCycle(e);
@@ -718,11 +757,11 @@ function WebflowToolbar() {
             }
             setShowModal(true);
           }}
-          title="Log in to Webflow"
+          title={isLoggingIn ? 'Logging in to Webflow...' : 'Log in to Webflow'}
         >
           <WebflowIcon />
         </button>
-        {showModal && <AuthModal onClose={() => setShowModal(false)} />}
+        {showModal && <AuthModal onClose={() => setShowModal(false)} onAuthComplete={() => checkStatus()} actions={ctx.actions} setIsLoggingIn={setIsLoggingIn} />}
       </>
     );
   }
@@ -764,7 +803,7 @@ function WebflowToolbar() {
         <WebflowIcon />
         <ConnectedDot />
       </button>
-      {showDropdown && <ConnectedDropdown />}
+      {showDropdown && <ConnectedDropdown siteId={siteId} onLogout={handleLogout} />}
     </div>
   );
 }
