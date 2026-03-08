@@ -91,6 +91,9 @@ function useWebflowStatus(
   const [state, setState] = useState<WebflowState>('loading');
   const [siteId, setSiteId] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [dashboardUrl, setDashboardUrl] = useState<string | null>(null);
+  const [siteDomain, setSiteDomain] = useState<string | null>(null);
+  const [mountPath, setMountPath] = useState<string | null>(null);
   const mountedRef = useRef(true);
 
   const checkStatus = useCallback(async () => {
@@ -99,7 +102,7 @@ function useWebflowStatus(
     if (!mountedRef.current) return;
     if (versionResult.exit_code !== 0) {
       setState('not-installed');
-      await storage.write({ webflowState: 'not-installed', webflowSiteId: null, cachedAt: Date.now() });
+      await storage.write({ webflowState: 'not-installed', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
       return;
     }
 
@@ -112,7 +115,7 @@ function useWebflowStatus(
     if (!hasToken) {
       setState('not-authenticated');
       setSiteId(null);
-      await storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, cachedAt: Date.now() });
+      await storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
       return;
     }
 
@@ -129,8 +132,14 @@ function useWebflowStatus(
       if (wfResult.exit_code === 0) {
         const config = JSON.parse(wfResult.stdout);
         if (config?.cloud?.projectId) {
+          const connDashboardUrl = config?.cloud?.dashboardUrl || (parsedSiteId ? `https://webflow.com/dashboard/sites/${parsedSiteId}` : null);
+          const connSiteDomain = config?.cloud?.siteUrl || config?.cloud?.domain || null;
+          const connMountPath = config?.cloud?.mountPath || null;
+          setDashboardUrl(connDashboardUrl);
+          setSiteDomain(connSiteDomain);
+          setMountPath(connMountPath);
           setState('connected');
-          await storage.write({ webflowState: 'connected', webflowSiteId: parsedSiteId, cachedAt: Date.now() });
+          await storage.write({ webflowState: 'connected', webflowSiteId: parsedSiteId, dashboardUrl: connDashboardUrl, siteDomain: connSiteDomain, mountPath: connMountPath, cachedAt: Date.now() });
           return;
         }
       }
@@ -140,7 +149,7 @@ function useWebflowStatus(
 
     if (!mountedRef.current) return;
     setState('not-linked');
-    await storage.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, cachedAt: Date.now() });
+    await storage.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
   }, [shell, storage]);
 
   // On mount: restore cached state, then verify in background
@@ -157,6 +166,9 @@ function useWebflowStatus(
           if (cached.webflowSiteId) {
             setSiteId(cached.webflowSiteId as string);
           }
+          if (cached.dashboardUrl) setDashboardUrl(cached.dashboardUrl as string);
+          if (cached.siteDomain) setSiteDomain(cached.siteDomain as string);
+          if (cached.mountPath) setMountPath(cached.mountPath as string);
         }
       } catch {
         // No cached state, stay loading
@@ -176,7 +188,7 @@ function useWebflowStatus(
     };
   }, [storage, checkStatus]);
 
-  return { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId };
+  return { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath };
 }
 
 // =============================================================================
@@ -1037,9 +1049,12 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const detectConnection = useCallback(async (): Promise<{ success: boolean; siteId: string | null; projectId: string | null }> => {
+  const detectConnection = useCallback(async (): Promise<{ success: boolean; siteId: string | null; projectId: string | null; mountPath: string | null; siteDomain: string | null; dashboardUrl: string | null }> => {
     let siteId: string | null = null;
     let projectId: string | null = null;
+    let detectedMountPath: string | null = null;
+    let detectedSiteDomain: string | null = null;
+    let detectedDashboardUrl: string | null = null;
 
     // Check .env for WEBFLOW_SITE_ID
     try {
@@ -1050,18 +1065,21 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
       }
     } catch { /* ignore */ }
 
-    // Check webflow.json for cloud.projectId
+    // Check webflow.json for cloud.projectId and additional fields
     try {
       const wfResult = await shell.exec('cat', ['webflow.json']);
       if (wfResult.exit_code === 0) {
         const config = JSON.parse(wfResult.stdout);
         if (config?.cloud?.projectId) projectId = config.cloud.projectId;
+        if (config?.cloud?.mountPath) detectedMountPath = config.cloud.mountPath;
+        detectedSiteDomain = config?.cloud?.siteUrl || config?.cloud?.domain || null;
+        detectedDashboardUrl = config?.cloud?.dashboardUrl || (siteId ? `https://webflow.com/dashboard/sites/${siteId}` : null);
       }
     } catch { /* ignore */ }
 
     // Success if EITHER has connection data
     const success = !!(siteId || projectId);
-    return { success, siteId, projectId };
+    return { success, siteId, projectId, mountPath: detectedMountPath, siteDomain: detectedSiteDomain, dashboardUrl: detectedDashboardUrl };
   }, [shell]);
 
   const handleConnect = useCallback(async () => {
@@ -1084,16 +1102,10 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
       // Proceed to mount path configuration
       setConfigPhase('input');
 
-      // Try to extract mount path from webflow.json
-      try {
-        const wfResult = await shell.exec('cat', ['webflow.json']);
-        if (wfResult.exit_code === 0) {
-          const config = JSON.parse(wfResult.stdout);
-          if (config?.cloud?.mountPath) {
-            setMountPath(config.cloud.mountPath);
-          }
-        }
-      } catch { /* use default */ }
+      // Use mount path from detectConnection result
+      if (result.mountPath) {
+        setMountPath(result.mountPath);
+      }
     } else {
       setPhase('error');
       setErrorMessage('Connection was not completed. The terminal may have been closed before setup finished.');
@@ -1492,7 +1504,7 @@ function WebflowToolbar() {
     setState('not-authenticated');
     setSiteId(null);
     setShowDropdown(false);
-    await ctx.storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, cachedAt: Date.now() });
+    await ctx.storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
   }, [ctx.shell, ctx.storage, setState, setSiteId]);
 
   // Inject CSS on mount, remove on unmount
