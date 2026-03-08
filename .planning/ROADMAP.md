@@ -44,11 +44,10 @@ Plans:
   3. User can log in to Webflow via an interactive terminal session opened by the plugin
   4. Toolbar button displays the authenticated user's identity after successful login
   5. User can switch accounts by logging out and re-authenticating
-**Plans**: TBD
+**Plans**: 1 plan
 
 Plans:
-- [ ] 02-01: TBD
-- [ ] 02-02: TBD
+- [ ] 02-01-PLAN.md — CLI detection, installation with lock file warning, interactive auth, status display, and account switching
 
 ### Phase 3: Framework Detection + Project Setup
 **Goal**: Users can validate their project framework, select a Webflow site, auto-configure mount paths, and establish the GitHub-to-Webflow Cloud connection
@@ -100,7 +99,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Plugin Skeleton | 0/1 | Not started | - |
-| 2. CLI Detection + Authentication | 0/2 | Not started | - |
+| 2. CLI Detection + Authentication | 0/1 | Not started | - |
 | 3. Framework Detection + Project Setup | 0/3 | Not started | - |
 | 4. Connected State UX | 0/1 | Not started | - |
 | 5. State Persistence + Polish | 0/1 | Not started | - |
