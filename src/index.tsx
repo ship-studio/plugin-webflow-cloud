@@ -1,0 +1,612 @@
+import { useState, useEffect, useCallback, useRef } from 'react';
+
+// =============================================================================
+// Plugin Context
+// =============================================================================
+
+interface PluginContextValue {
+  pluginId: string;
+  project: {
+    name: string;
+    path: string;
+    currentBranch: string;
+    hasUncommittedChanges: boolean;
+  } | null;
+  actions: {
+    showToast: (message: string, type?: 'success' | 'error') => void;
+    refreshGitStatus: () => void;
+    refreshBranches: () => void;
+    focusTerminal: () => void;
+    openUrl: (url: string) => void;
+  };
+  shell: {
+    exec: (command: string, args: string[], options?: { timeout?: number }) => Promise<{
+      stdout: string; stderr: string; exit_code: number;
+    }>;
+  };
+  storage: {
+    read: () => Promise<Record<string, unknown>>;
+    write: (data: Record<string, unknown>) => Promise<void>;
+  };
+  invoke: {
+    call: <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+  theme: {
+    bgPrimary: string; bgSecondary: string; bgTertiary: string;
+    textPrimary: string; textSecondary: string; textMuted: string;
+    border: string; accent: string; accentHover: string;
+    action: string; actionHover: string; actionText: string;
+    error: string; success: string;
+  };
+}
+
+export function usePluginContext(): PluginContextValue {
+  const React = (window as any).__SHIPSTUDIO_REACT__;
+  const CtxRef = (window as any).__SHIPSTUDIO_PLUGIN_CONTEXT_REF__;
+  if (CtxRef && React?.useContext) {
+    const ctx = React.useContext(CtxRef) as PluginContextValue | null;
+    if (ctx) return ctx;
+  }
+  throw new Error('Plugin context not available.');
+}
+
+export function useShell() {
+  return usePluginContext().shell;
+}
+
+export function useToast() {
+  return usePluginContext().actions.showToast;
+}
+
+export function usePluginStorage() {
+  return usePluginContext().storage;
+}
+
+export function useAppActions() {
+  return usePluginContext().actions;
+}
+
+export function useTheme() {
+  return usePluginContext().theme;
+}
+
+// =============================================================================
+// Types
+// =============================================================================
+
+type WebflowState = 'loading' | 'not-installed' | 'not-authenticated' | 'not-linked' | 'connected';
+
+const WEBFLOW_STATES: WebflowState[] = ['loading', 'not-installed', 'not-authenticated', 'not-linked', 'connected'];
+
+// =============================================================================
+// CSS
+// =============================================================================
+
+const WEBFLOW_CSS = `
+@keyframes webflow-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.7; }
+}
+
+.webflow-button {
+  position: relative;
+}
+
+.webflow-button-loading svg {
+  opacity: 0.4;
+  animation: webflow-pulse 2s ease-in-out infinite;
+}
+
+.webflow-button-not-installed {
+  color: var(--text-muted);
+  position: relative;
+}
+
+.webflow-button-not-auth {
+  color: var(--text-muted);
+}
+
+.webflow-button-not-linked {
+  /* inherits normal color from host */
+}
+
+.webflow-button-connected {
+  position: relative;
+}
+
+.webflow-button-container {
+  position: relative;
+}
+
+.webflow-badge-warning {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f97316;
+  border: 1px solid var(--bg-primary);
+  pointer-events: none;
+}
+
+.webflow-badge-connected {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 1px solid var(--bg-primary);
+  pointer-events: none;
+}
+
+.webflow-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  min-width: 240px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 9999;
+  overflow: hidden;
+}
+
+.webflow-dropdown-inner {
+  padding: 4px;
+}
+
+.webflow-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+  border-radius: 4px;
+  border: none;
+  background: none;
+  width: 100%;
+  text-align: left;
+}
+
+.webflow-dropdown-item:hover {
+  background: var(--bg-tertiary);
+}
+
+.webflow-dropdown-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.webflow-dropdown-separator {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+.webflow-dropdown-action {
+  color: var(--text-muted);
+}
+
+.webflow-dropdown-action:hover {
+  color: var(--error, #ef4444);
+}
+
+.webflow-modal {
+  max-width: 480px;
+}
+
+.webflow-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.webflow-modal-header button {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.webflow-modal-header button:hover {
+  color: var(--text-primary);
+}
+
+.webflow-modal-body {
+  padding: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.webflow-modal-body code {
+  display: block;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-top: 12px;
+  font-family: monospace;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.webflow-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.webflow-btn:hover {
+  opacity: 0.85;
+}
+
+.webflow-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.webflow-placeholder-text {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.webflow-site-url {
+  font-family: monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 2px 0;
+}
+`;
+
+// =============================================================================
+// Icons
+// =============================================================================
+
+function WebflowIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M17.802 8.56s-1.946 6.103-2.105 6.607a4778.8 4778.8 0 0 0-1.484-11.473c-3.316 0-5.089 2.36-6.026 4.851l-2.565 6.637c-.015-.476-.36-6.565-.36-6.565-.204-3.052-3-4.91-5.262-4.91l2.739 16.6c3.474-.015 5.347-2.361 6.328-4.852 0 0 2.09-5.398 2.176-5.643.015.23 1.5 10.494 1.5 10.494 3.488 0 5.362-2.202 6.37-4.606L24 3.708c-3.445 0-5.261 2.346-6.198 4.851Z" />
+    </svg>
+  );
+}
+
+function ExternalLinkIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+      <polyline points="15 3 21 3 21 9" />
+      <line x1="10" y1="14" x2="21" y2="3" />
+    </svg>
+  );
+}
+
+function DisconnectIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+// =============================================================================
+// Badge Components
+// =============================================================================
+
+function WarningBadge() {
+  return <span className="webflow-badge-warning" />;
+}
+
+function ConnectedDot() {
+  return <span className="webflow-badge-connected" />;
+}
+
+// =============================================================================
+// Modal Components
+// =============================================================================
+
+function PlaceholderModal({ title, children, onClose }: {
+  title: string;
+  children: React.ReactNode;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [onClose]);
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal webflow-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="webflow-modal-header">
+          <span>{title}</span>
+          <button onClick={onClose} aria-label="Close">&times;</button>
+        </div>
+        <div className="webflow-modal-body">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function InstallModal({ onClose }: { onClose: () => void }) {
+  return (
+    <PlaceholderModal title="Install Webflow CLI" onClose={onClose}>
+      <p>
+        The Webflow CLI is required to connect your project to Webflow Cloud.
+        Install it globally using npm:
+      </p>
+      <code>npm install -g @webflow/webflow-cli</code>
+      <div className="modal-actions" style={{ marginTop: 20 }}>
+        <button className="webflow-btn" onClick={onClose}>Cancel</button>
+        <button
+          className="btn-primary"
+          disabled
+          title="Available in Phase 2"
+        >
+          Install CLI
+        </button>
+      </div>
+    </PlaceholderModal>
+  );
+}
+
+function AuthModal({ onClose }: { onClose: () => void }) {
+  return (
+    <PlaceholderModal title="Log in to Webflow" onClose={onClose}>
+      <p>
+        You need to authenticate with your Webflow account to connect your
+        project to Webflow Cloud. This will open an interactive login session.
+      </p>
+      <div className="modal-actions" style={{ marginTop: 20 }}>
+        <button className="webflow-btn" onClick={onClose}>Cancel</button>
+        <button
+          className="btn-primary"
+          disabled
+          title="Available in Phase 2"
+        >
+          Log In
+        </button>
+      </div>
+    </PlaceholderModal>
+  );
+}
+
+function SetupModal({ onClose }: { onClose: () => void }) {
+  return (
+    <PlaceholderModal title="Connect to Webflow Cloud" onClose={onClose}>
+      <p>
+        Connect your project to a Webflow site. You will be able to select a
+        site from your account, configure the mount path, and establish the
+        connection to Webflow Cloud for deployments.
+      </p>
+      <div className="modal-actions" style={{ marginTop: 20 }}>
+        <button className="webflow-btn" onClick={onClose}>Cancel</button>
+        <button
+          className="btn-primary"
+          disabled
+          title="Available in Phase 3"
+        >
+          Connect
+        </button>
+      </div>
+    </PlaceholderModal>
+  );
+}
+
+// =============================================================================
+// Connected Dropdown
+// =============================================================================
+
+function ConnectedDropdown() {
+  return (
+    <div className="webflow-dropdown">
+      <div className="webflow-dropdown-inner">
+        <div className="webflow-dropdown-item">
+          <span className="webflow-site-url">mysite.webflow.io/app</span>
+        </div>
+        <div className="webflow-dropdown-separator" />
+        <button
+          className="webflow-dropdown-item"
+          disabled
+          title="Available in Phase 4"
+        >
+          <ExternalLinkIcon />
+          <span>Open Dashboard</span>
+        </button>
+        <div className="webflow-dropdown-separator" />
+        <button
+          className="webflow-dropdown-item webflow-dropdown-action"
+          disabled
+          title="Available in Phase 4"
+        >
+          <DisconnectIcon />
+          <span>Disconnect</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// =============================================================================
+// Toolbar Component
+// =============================================================================
+
+function WebflowToolbar() {
+  const [state, setState] = useState<WebflowState>('loading');
+  const [showModal, setShowModal] = useState(false);
+  const [showDropdown, setShowDropdown] = useState(false);
+
+  // Inject CSS on mount, remove on unmount
+  useEffect(() => {
+    const style = document.createElement('style');
+    style.setAttribute('data-webflow-plugin', 'true');
+    style.textContent = WEBFLOW_CSS;
+    document.head.appendChild(style);
+    return () => {
+      style.remove();
+    };
+  }, []);
+
+  // Simulate state check on mount (Phase 1: brief loading then default to not-installed)
+  useEffect(() => {
+    const timer = setTimeout(() => setState('not-installed'), 500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Dev state cycling: Alt+click cycles through all states
+  const handleDevCycle = useCallback((e: React.MouseEvent) => {
+    if (e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      setState((current) => {
+        const idx = WEBFLOW_STATES.indexOf(current);
+        return WEBFLOW_STATES[(idx + 1) % WEBFLOW_STATES.length];
+      });
+    }
+  }, []);
+
+  // Loading state
+  if (state === 'loading') {
+    return (
+      <button
+        className="toolbar-icon-btn webflow-button webflow-button-loading"
+        disabled
+        title="Checking Webflow status..."
+        onClick={handleDevCycle}
+      >
+        <WebflowIcon />
+      </button>
+    );
+  }
+
+  // Not installed state
+  if (state === 'not-installed') {
+    return (
+      <>
+        <button
+          className="toolbar-icon-btn webflow-button webflow-button-not-installed"
+          onClick={(e) => {
+            if (e.altKey) {
+              handleDevCycle(e);
+              return;
+            }
+            setShowModal(true);
+          }}
+          title="Webflow CLI not installed"
+        >
+          <WebflowIcon />
+          <WarningBadge />
+        </button>
+        {showModal && <InstallModal onClose={() => setShowModal(false)} />}
+      </>
+    );
+  }
+
+  // Not authenticated state
+  if (state === 'not-authenticated') {
+    return (
+      <>
+        <button
+          className="toolbar-icon-btn webflow-button webflow-button-not-auth"
+          onClick={(e) => {
+            if (e.altKey) {
+              handleDevCycle(e);
+              return;
+            }
+            setShowModal(true);
+          }}
+          title="Log in to Webflow"
+        >
+          <WebflowIcon />
+        </button>
+        {showModal && <AuthModal onClose={() => setShowModal(false)} />}
+      </>
+    );
+  }
+
+  // Not linked state
+  if (state === 'not-linked') {
+    return (
+      <>
+        <button
+          className="toolbar-icon-btn webflow-button webflow-button-not-linked"
+          onClick={(e) => {
+            if (e.altKey) {
+              handleDevCycle(e);
+              return;
+            }
+            setShowModal(true);
+          }}
+          title="Connect to Webflow Cloud"
+        >
+          <WebflowIcon />
+        </button>
+        {showModal && <SetupModal onClose={() => setShowModal(false)} />}
+      </>
+    );
+  }
+
+  // Connected state
+  return (
+    <div
+      className="webflow-button-container"
+      onMouseEnter={() => setShowDropdown(true)}
+      onMouseLeave={() => setShowDropdown(false)}
+    >
+      <button
+        className="toolbar-icon-btn webflow-button webflow-button-connected"
+        onClick={handleDevCycle}
+        title="Webflow Cloud: Connected"
+      >
+        <WebflowIcon />
+        <ConnectedDot />
+      </button>
+      {showDropdown && <ConnectedDropdown />}
+    </div>
+  );
+}
+
+// =============================================================================
+// Module Exports
+// =============================================================================
+
+export const name = 'Webflow Cloud';
+
+export const slots = {
+  toolbar: WebflowToolbar,
+};
+
+export function onActivate() {
+  console.log('[webflow-cloud] Plugin activated');
+}
+
+export function onDeactivate() {
+  console.log('[webflow-cloud] Plugin deactivated');
+}
