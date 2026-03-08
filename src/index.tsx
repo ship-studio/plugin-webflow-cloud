@@ -737,7 +737,7 @@ type FrameworkResult = {
 
 function FrameworkStep({ shell, onNext }: {
   shell: PluginContextValue['shell'];
-  onNext: () => void;
+  onNext: (framework: 'nextjs' | 'astro') => void;
 }) {
   const [result, setResult] = useState<FrameworkResult>({ status: 'loading' });
   const mountedRef = useRef(true);
@@ -857,7 +857,7 @@ function FrameworkStep({ shell, onNext }: {
             <span />
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="webflow-btn" onClick={runDetection}>Re-check</button>
-              <button className="btn-primary" onClick={onNext}>Next</button>
+              <button className="btn-primary" onClick={() => result.framework && onNext(result.framework)}>Next</button>
             </div>
           </div>
         </>
@@ -991,20 +991,382 @@ function GitCheckStep({ shell, onNext, onBack }: {
 }
 
 // =============================================================================
-// Connect Step (Step 3) -- Placeholder for Plan 02
+// Connect Step (Step 3)
 // =============================================================================
 
-function ConnectStep({ onBack }: { onBack: () => void }) {
+type ConnectPhase = 'initial' | 'waiting' | 'success' | 'error';
+
+function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
+  shell: PluginContextValue['shell'];
+  actions: PluginContextValue['actions'];
+  onBack: () => void;
+  onConnected: () => void;
+  framework: 'nextjs' | 'astro';
+}) {
+  const [phase, setPhase] = useState<ConnectPhase>('initial');
+  const [connectionData, setConnectionData] = useState<{ siteId: string | null; projectId: string | null }>({ siteId: null, projectId: null });
+  const [errorMessage, setErrorMessage] = useState('');
+
+  // Mount path configuration state
+  const [mountPath, setMountPath] = useState('/app');
+  const [configPhase, setConfigPhase] = useState<'none' | 'input' | 'conflict' | 'applying' | 'done' | 'manual'>('none');
+  const [existingBasePath, setExistingBasePath] = useState<string | null>(null);
+  const [configFile, setConfigFile] = useState<string | null>(null);
+  const [configMessage, setConfigMessage] = useState('');
+  const [manualInstructions, setManualInstructions] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const detectConnection = useCallback(async (): Promise<{ success: boolean; siteId: string | null; projectId: string | null }> => {
+    let siteId: string | null = null;
+    let projectId: string | null = null;
+
+    // Check .env for WEBFLOW_SITE_ID
+    try {
+      const envResult = await shell.exec('cat', ['.env']);
+      if (envResult.exit_code === 0) {
+        const match = envResult.stdout.match(/WEBFLOW_SITE_ID=(\S+)/);
+        if (match) siteId = match[1];
+      }
+    } catch { /* ignore */ }
+
+    // Check webflow.json for cloud.projectId
+    try {
+      const wfResult = await shell.exec('cat', ['webflow.json']);
+      if (wfResult.exit_code === 0) {
+        const config = JSON.parse(wfResult.stdout);
+        if (config?.cloud?.projectId) projectId = config.cloud.projectId;
+      }
+    } catch { /* ignore */ }
+
+    // Success if EITHER has connection data
+    const success = !!(siteId || projectId);
+    return { success, siteId, projectId };
+  }, [shell]);
+
+  const handleConnect = useCallback(async () => {
+    setPhase('waiting');
+    setErrorMessage('');
+
+    try {
+      await actions.openTerminal('webflow', ['cloud', 'init']);
+    } catch { /* terminal may close with error */ }
+
+    if (!mountedRef.current) return;
+
+    // Detect connection result
+    const result = await detectConnection();
+    if (!mountedRef.current) return;
+
+    if (result.success) {
+      setConnectionData({ siteId: result.siteId, projectId: result.projectId });
+      setPhase('success');
+      // Proceed to mount path configuration
+      setConfigPhase('input');
+
+      // Try to extract mount path from webflow.json
+      try {
+        const wfResult = await shell.exec('cat', ['webflow.json']);
+        if (wfResult.exit_code === 0) {
+          const config = JSON.parse(wfResult.stdout);
+          if (config?.cloud?.mountPath) {
+            setMountPath(config.cloud.mountPath);
+          }
+        }
+      } catch { /* use default */ }
+    } else {
+      setPhase('error');
+      setErrorMessage('Connection was not completed. The terminal may have been closed before setup finished.');
+    }
+  }, [actions, detectConnection, shell]);
+
+  const handleReset = useCallback(() => {
+    setPhase('initial');
+    setErrorMessage('');
+    setConfigPhase('none');
+  }, []);
+
+  const applyMountPathConfig = useCallback(async (path: string) => {
+    setConfigPhase('applying');
+
+    // Detect framework config file
+    const configFiles = framework === 'nextjs'
+      ? ['next.config.ts', 'next.config.mjs', 'next.config.js']
+      : ['astro.config.mjs', 'astro.config.js', 'astro.config.ts'];
+
+    let foundFile: string | null = null;
+    for (const f of configFiles) {
+      const check = await shell.exec('test', ['-f', f]);
+      if (check.exit_code === 0) {
+        foundFile = f;
+        break;
+      }
+    }
+
+    if (!mountedRef.current) return;
+
+    if (!foundFile) {
+      const configName = framework === 'nextjs' ? 'next.config.js' : 'astro.config.mjs';
+      const snippet = framework === 'nextjs'
+        ? `// ${configName}\nconst nextConfig = {\n  basePath: '${path}',\n  assetPrefix: '${path}',\n};\nexport default nextConfig;`
+        : `// ${configName}\nimport { defineConfig } from 'astro/config';\nexport default defineConfig({\n  base: '${path}',\n  build: { assetsPrefix: '${path}' },\n});`;
+      setManualInstructions(`No config file found. Create ${configName} with:\n\n${snippet}`);
+      setConfigPhase('manual');
+      return;
+    }
+
+    setConfigFile(foundFile);
+
+    // Read file content
+    const readResult = await shell.exec('cat', [foundFile]);
+    if (!mountedRef.current) return;
+    if (readResult.exit_code !== 0) {
+      setManualInstructions(`Could not read ${foundFile}. Add basePath: '${path}' manually.`);
+      setConfigPhase('manual');
+      return;
+    }
+
+    const content = readResult.stdout;
+
+    // Check for existing basePath/base conflict
+    const basePathPattern = framework === 'nextjs'
+      ? /basePath\s*:\s*['"]([^'"]+)['"]/
+      : /base\s*:\s*['"]([^'"]+)['"]/;
+    const existingMatch = content.match(basePathPattern);
+
+    if (existingMatch && existingMatch[1] !== path) {
+      setExistingBasePath(existingMatch[1]);
+      setConfigPhase('conflict');
+      return;
+    }
+
+    // Apply the config
+    await writeConfigFile(foundFile, content, path);
+  }, [framework, shell]);
+
+  const writeConfigFile = useCallback(async (file: string, content: string, path: string) => {
+    setConfigPhase('applying');
+    let modified = content;
+    let applied = false;
+
+    if (framework === 'nextjs') {
+      // Check if basePath already exists with same value
+      if (/basePath\s*:/.test(content)) {
+        modified = content.replace(/basePath\s*:\s*['"][^'"]*['"]/, `basePath: '${path}'`);
+        modified = modified.replace(/assetPrefix\s*:\s*['"][^'"]*['"]/, `assetPrefix: '${path}'`);
+        if (!/assetPrefix\s*:/.test(modified)) {
+          modified = modified.replace(/basePath\s*:\s*'[^']*'/, `basePath: '${path}',\n  assetPrefix: '${path}'`);
+        }
+        applied = true;
+      } else {
+        // Insert into config object
+        // Try common patterns
+        const patterns = [
+          /const\s+nextConfig\s*(?::\s*NextConfig\s*)?=\s*\{/,
+          /export\s+default\s*\{/,
+          /module\.exports\s*=\s*\{/,
+        ];
+        for (const pat of patterns) {
+          if (pat.test(modified)) {
+            modified = modified.replace(pat, (match) => `${match}\n  basePath: '${path}',\n  assetPrefix: '${path}',`);
+            applied = true;
+            break;
+          }
+        }
+      }
+    } else {
+      // Astro
+      if (/base\s*:/.test(content)) {
+        modified = content.replace(/base\s*:\s*['"][^'"]*['"]/, `base: '${path}'`);
+        if (/build\s*:\s*\{[^}]*assetsPrefix/.test(modified)) {
+          modified = modified.replace(/assetsPrefix\s*:\s*['"][^'"]*['"]/, `assetsPrefix: '${path}'`);
+        } else if (!/assetsPrefix/.test(modified)) {
+          modified = modified.replace(/base\s*:\s*'[^']*'/, `base: '${path}',\n  build: { assetsPrefix: '${path}' }`);
+        }
+        applied = true;
+      } else {
+        const defineConfigPat = /defineConfig\s*\(\s*\{/;
+        if (defineConfigPat.test(modified)) {
+          modified = modified.replace(defineConfigPat, (match) => `${match}\n  base: '${path}',\n  build: { assetsPrefix: '${path}' },`);
+          applied = true;
+        }
+      }
+    }
+
+    if (!applied) {
+      const propName = framework === 'nextjs' ? 'basePath' : 'base';
+      const snippet = framework === 'nextjs'
+        ? `basePath: '${path}',\n  assetPrefix: '${path}',`
+        : `base: '${path}',\n  build: { assetsPrefix: '${path}' },`;
+      setManualInstructions(`Could not auto-modify ${file}. Add these properties manually:\n\n${snippet}`);
+      setConfigPhase('manual');
+      return;
+    }
+
+    // Write back
+    // Escape single quotes in content for shell
+    const escaped = modified.replace(/'/g, "'\\''");
+    const writeResult = await shell.exec('sh', ['-c', `printf '%s' '${escaped}' > '${file}'`]);
+    if (!mountedRef.current) return;
+
+    if (writeResult.exit_code !== 0) {
+      setManualInstructions(`Failed to write ${file}. Apply changes manually.`);
+      setConfigPhase('manual');
+      return;
+    }
+
+    const propName = framework === 'nextjs' ? 'basePath' : 'base';
+    const prefixName = framework === 'nextjs' ? 'assetPrefix' : 'build.assetsPrefix';
+    setConfigMessage(`Updated ${file}: ${propName} = ${path}, ${prefixName} = ${path}`);
+    setConfigPhase('done');
+  }, [framework, shell]);
+
+  const handleApplyMountPath = useCallback(async () => {
+    await applyMountPathConfig(mountPath);
+  }, [applyMountPathConfig, mountPath]);
+
+  const handleKeepExisting = useCallback(() => {
+    setConfigMessage(`Kept existing ${framework === 'nextjs' ? 'basePath' : 'base'}: ${existingBasePath}`);
+    setConfigPhase('done');
+  }, [existingBasePath, framework]);
+
+  const handleOverwrite = useCallback(async () => {
+    if (!configFile) return;
+    const readResult = await shell.exec('cat', [configFile]);
+    if (readResult.exit_code === 0) {
+      await writeConfigFile(configFile, readResult.stdout, mountPath);
+    }
+  }, [configFile, mountPath, shell, writeConfigFile]);
+
+  // Auto-close after done
+  useEffect(() => {
+    if (configPhase === 'done' || configPhase === 'manual') {
+      const timer = setTimeout(() => {
+        if (mountedRef.current) onConnected();
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [configPhase, onConnected]);
+
+  // Initial state
+  if (phase === 'initial') {
+    return (
+      <div>
+        <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+          Connect your GitHub repository to Webflow Cloud. This will open an interactive
+          terminal where you can select your Webflow site.
+        </p>
+        <div className="webflow-wizard-footer">
+          <button className="webflow-btn" onClick={onBack}>Back</button>
+          <button className="btn-primary" onClick={handleConnect}>Connect</button>
+        </div>
+      </div>
+    );
+  }
+
+  // Waiting state
+  if (phase === 'waiting') {
+    return (
+      <div>
+        <div className="webflow-check-status">
+          Waiting for Webflow Cloud setup to complete...
+        </div>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+          Complete the setup in the terminal below.
+        </p>
+        <div className="webflow-wizard-footer">
+          <button className="webflow-btn" disabled>Back</button>
+          <button className="btn-primary" disabled>Connecting...</button>
+        </div>
+      </div>
+    );
+  }
+
+  // Error state
+  if (phase === 'error') {
+    return (
+      <div>
+        <div className="webflow-error-message">
+          {errorMessage}
+        </div>
+        <span className="webflow-error-paste">
+          I tried to run webflow cloud init but the connection was not established. Can you help me connect my project to Webflow Cloud?
+        </span>
+        <div className="webflow-wizard-footer">
+          <button className="webflow-btn" onClick={onBack}>Back</button>
+          <button className="btn-primary" onClick={handleReset}>Try Again</button>
+        </div>
+      </div>
+    );
+  }
+
+  // Success state with mount path configuration
   return (
     <div>
-      <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-        Connect your project to a Webflow site. This will open an interactive
-        terminal session to link your GitHub repository to Webflow Cloud.
-      </p>
-      <div className="webflow-wizard-footer">
-        <button className="webflow-btn" onClick={onBack}>Back</button>
-        <button className="btn-primary" disabled title="Implemented in Plan 02">Connect</button>
+      <div className="webflow-success-message">
+        Connected to Webflow Cloud!{connectionData.siteId ? ` Site: ${connectionData.siteId}` : ''}
       </div>
+
+      {configPhase === 'input' && (
+        <div style={{ marginTop: 12 }}>
+          <label style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>
+            Mount path for your site:
+          </label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              type="text"
+              value={mountPath}
+              onChange={(e) => setMountPath(e.target.value)}
+              style={{
+                flex: 1,
+                padding: '6px 10px',
+                fontSize: 13,
+                fontFamily: 'monospace',
+                background: 'var(--bg-tertiary)',
+                border: '1px solid var(--border)',
+                borderRadius: 6,
+                color: 'var(--text-primary)',
+              }}
+            />
+            <button className="btn-primary" onClick={handleApplyMountPath}>Apply</button>
+          </div>
+        </div>
+      )}
+
+      {configPhase === 'conflict' && (
+        <div style={{ marginTop: 12 }}>
+          <div className="webflow-warning-banner">
+            {framework === 'nextjs' ? 'basePath' : 'base'}: {existingBasePath} &rarr; {mountPath}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button className="webflow-btn" onClick={handleKeepExisting}>Keep Existing</button>
+            <button className="btn-primary" onClick={handleOverwrite}>Update</button>
+          </div>
+        </div>
+      )}
+
+      {configPhase === 'applying' && (
+        <div className="webflow-check-status" style={{ marginTop: 12 }}>
+          Updating config...
+        </div>
+      )}
+
+      {configPhase === 'done' && (
+        <div className="webflow-success-message" style={{ marginTop: 12 }}>
+          {configMessage} &mdash; Setup complete!
+        </div>
+      )}
+
+      {configPhase === 'manual' && (
+        <div style={{ marginTop: 12 }}>
+          <div className="webflow-warning-banner">{manualInstructions}</div>
+          <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8 }}>Setup will complete automatically...</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -1020,6 +1382,12 @@ function SetupModal({ onClose, shell, actions, onConnected }: {
   onConnected: () => void;
 }) {
   const [currentStep, setCurrentStep] = useState(1);
+  const [detectedFramework, setDetectedFramework] = useState<'nextjs' | 'astro'>('nextjs');
+
+  const handleFrameworkNext = useCallback((framework: 'nextjs' | 'astro') => {
+    setDetectedFramework(framework);
+    setCurrentStep(2);
+  }, []);
 
   const handleNext = useCallback(() => {
     setCurrentStep((s) => Math.min(s + 1, 3));
@@ -1034,13 +1402,19 @@ function SetupModal({ onClose, shell, actions, onConnected }: {
       <StepIndicator currentStep={currentStep} />
       <div className="webflow-wizard-body">
         {currentStep === 1 && (
-          <FrameworkStep shell={shell} onNext={handleNext} />
+          <FrameworkStep shell={shell} onNext={handleFrameworkNext} />
         )}
         {currentStep === 2 && (
           <GitCheckStep shell={shell} onNext={handleNext} onBack={handleBack} />
         )}
         {currentStep === 3 && (
-          <ConnectStep onBack={handleBack} />
+          <ConnectStep
+            shell={shell}
+            actions={actions}
+            onBack={handleBack}
+            onConnected={onConnected}
+            framework={detectedFramework}
+          />
         )}
       </div>
     </PlaceholderModal>

@@ -659,7 +659,7 @@ WEOF`]);
         /* @__PURE__ */ jsx("span", {}),
         /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 8 }, children: [
           /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: runDetection, children: "Re-check" }),
-          /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: onNext, children: "Next" })
+          /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: () => result.framework && onNext(result.framework), children: "Next" })
         ] })
       ] })
     ] })
@@ -750,17 +750,313 @@ function GitCheckStep({ shell, onNext, onBack }) {
     ] })
   ] });
 }
-function ConnectStep({ onBack }) {
+function ConnectStep({ shell, actions, onBack, onConnected, framework }) {
+  const [phase, setPhase] = useState("initial");
+  const [connectionData, setConnectionData] = useState({ siteId: null, projectId: null });
+  const [errorMessage, setErrorMessage] = useState("");
+  const [mountPath, setMountPath] = useState("/app");
+  const [configPhase, setConfigPhase] = useState("none");
+  const [existingBasePath, setExistingBasePath] = useState(null);
+  const [configFile, setConfigFile] = useState(null);
+  const [configMessage, setConfigMessage] = useState("");
+  const [manualInstructions, setManualInstructions] = useState("");
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const detectConnection = useCallback(async () => {
+    var _a;
+    let siteId = null;
+    let projectId = null;
+    try {
+      const envResult = await shell.exec("cat", [".env"]);
+      if (envResult.exit_code === 0) {
+        const match = envResult.stdout.match(/WEBFLOW_SITE_ID=(\S+)/);
+        if (match) siteId = match[1];
+      }
+    } catch {
+    }
+    try {
+      const wfResult = await shell.exec("cat", ["webflow.json"]);
+      if (wfResult.exit_code === 0) {
+        const config = JSON.parse(wfResult.stdout);
+        if ((_a = config == null ? void 0 : config.cloud) == null ? void 0 : _a.projectId) projectId = config.cloud.projectId;
+      }
+    } catch {
+    }
+    const success = !!(siteId || projectId);
+    return { success, siteId, projectId };
+  }, [shell]);
+  const handleConnect = useCallback(async () => {
+    var _a;
+    setPhase("waiting");
+    setErrorMessage("");
+    try {
+      await actions.openTerminal("webflow", ["cloud", "init"]);
+    } catch {
+    }
+    if (!mountedRef.current) return;
+    const result = await detectConnection();
+    if (!mountedRef.current) return;
+    if (result.success) {
+      setConnectionData({ siteId: result.siteId, projectId: result.projectId });
+      setPhase("success");
+      setConfigPhase("input");
+      try {
+        const wfResult = await shell.exec("cat", ["webflow.json"]);
+        if (wfResult.exit_code === 0) {
+          const config = JSON.parse(wfResult.stdout);
+          if ((_a = config == null ? void 0 : config.cloud) == null ? void 0 : _a.mountPath) {
+            setMountPath(config.cloud.mountPath);
+          }
+        }
+      } catch {
+      }
+    } else {
+      setPhase("error");
+      setErrorMessage("Connection was not completed. The terminal may have been closed before setup finished.");
+    }
+  }, [actions, detectConnection, shell]);
+  const handleReset = useCallback(() => {
+    setPhase("initial");
+    setErrorMessage("");
+    setConfigPhase("none");
+  }, []);
+  const applyMountPathConfig = useCallback(async (path) => {
+    setConfigPhase("applying");
+    const configFiles = framework === "nextjs" ? ["next.config.ts", "next.config.mjs", "next.config.js"] : ["astro.config.mjs", "astro.config.js", "astro.config.ts"];
+    let foundFile = null;
+    for (const f of configFiles) {
+      const check = await shell.exec("test", ["-f", f]);
+      if (check.exit_code === 0) {
+        foundFile = f;
+        break;
+      }
+    }
+    if (!mountedRef.current) return;
+    if (!foundFile) {
+      const configName = framework === "nextjs" ? "next.config.js" : "astro.config.mjs";
+      const snippet = framework === "nextjs" ? `// ${configName}
+const nextConfig = {
+  basePath: '${path}',
+  assetPrefix: '${path}',
+};
+export default nextConfig;` : `// ${configName}
+import { defineConfig } from 'astro/config';
+export default defineConfig({
+  base: '${path}',
+  build: { assetsPrefix: '${path}' },
+});`;
+      setManualInstructions(`No config file found. Create ${configName} with:
+
+${snippet}`);
+      setConfigPhase("manual");
+      return;
+    }
+    setConfigFile(foundFile);
+    const readResult = await shell.exec("cat", [foundFile]);
+    if (!mountedRef.current) return;
+    if (readResult.exit_code !== 0) {
+      setManualInstructions(`Could not read ${foundFile}. Add basePath: '${path}' manually.`);
+      setConfigPhase("manual");
+      return;
+    }
+    const content = readResult.stdout;
+    const basePathPattern = framework === "nextjs" ? /basePath\s*:\s*['"]([^'"]+)['"]/ : /base\s*:\s*['"]([^'"]+)['"]/;
+    const existingMatch = content.match(basePathPattern);
+    if (existingMatch && existingMatch[1] !== path) {
+      setExistingBasePath(existingMatch[1]);
+      setConfigPhase("conflict");
+      return;
+    }
+    await writeConfigFile(foundFile, content, path);
+  }, [framework, shell]);
+  const writeConfigFile = useCallback(async (file, content, path) => {
+    setConfigPhase("applying");
+    let modified = content;
+    let applied = false;
+    if (framework === "nextjs") {
+      if (/basePath\s*:/.test(content)) {
+        modified = content.replace(/basePath\s*:\s*['"][^'"]*['"]/, `basePath: '${path}'`);
+        modified = modified.replace(/assetPrefix\s*:\s*['"][^'"]*['"]/, `assetPrefix: '${path}'`);
+        if (!/assetPrefix\s*:/.test(modified)) {
+          modified = modified.replace(/basePath\s*:\s*'[^']*'/, `basePath: '${path}',
+  assetPrefix: '${path}'`);
+        }
+        applied = true;
+      } else {
+        const patterns = [
+          /const\s+nextConfig\s*(?::\s*NextConfig\s*)?=\s*\{/,
+          /export\s+default\s*\{/,
+          /module\.exports\s*=\s*\{/
+        ];
+        for (const pat of patterns) {
+          if (pat.test(modified)) {
+            modified = modified.replace(pat, (match) => `${match}
+  basePath: '${path}',
+  assetPrefix: '${path}',`);
+            applied = true;
+            break;
+          }
+        }
+      }
+    } else {
+      if (/base\s*:/.test(content)) {
+        modified = content.replace(/base\s*:\s*['"][^'"]*['"]/, `base: '${path}'`);
+        if (/build\s*:\s*\{[^}]*assetsPrefix/.test(modified)) {
+          modified = modified.replace(/assetsPrefix\s*:\s*['"][^'"]*['"]/, `assetsPrefix: '${path}'`);
+        } else if (!/assetsPrefix/.test(modified)) {
+          modified = modified.replace(/base\s*:\s*'[^']*'/, `base: '${path}',
+  build: { assetsPrefix: '${path}' }`);
+        }
+        applied = true;
+      } else {
+        const defineConfigPat = /defineConfig\s*\(\s*\{/;
+        if (defineConfigPat.test(modified)) {
+          modified = modified.replace(defineConfigPat, (match) => `${match}
+  base: '${path}',
+  build: { assetsPrefix: '${path}' },`);
+          applied = true;
+        }
+      }
+    }
+    if (!applied) {
+      const snippet = framework === "nextjs" ? `basePath: '${path}',
+  assetPrefix: '${path}',` : `base: '${path}',
+  build: { assetsPrefix: '${path}' },`;
+      setManualInstructions(`Could not auto-modify ${file}. Add these properties manually:
+
+${snippet}`);
+      setConfigPhase("manual");
+      return;
+    }
+    const escaped = modified.replace(/'/g, "'\\''");
+    const writeResult = await shell.exec("sh", ["-c", `printf '%s' '${escaped}' > '${file}'`]);
+    if (!mountedRef.current) return;
+    if (writeResult.exit_code !== 0) {
+      setManualInstructions(`Failed to write ${file}. Apply changes manually.`);
+      setConfigPhase("manual");
+      return;
+    }
+    const propName = framework === "nextjs" ? "basePath" : "base";
+    const prefixName = framework === "nextjs" ? "assetPrefix" : "build.assetsPrefix";
+    setConfigMessage(`Updated ${file}: ${propName} = ${path}, ${prefixName} = ${path}`);
+    setConfigPhase("done");
+  }, [framework, shell]);
+  const handleApplyMountPath = useCallback(async () => {
+    await applyMountPathConfig(mountPath);
+  }, [applyMountPathConfig, mountPath]);
+  const handleKeepExisting = useCallback(() => {
+    setConfigMessage(`Kept existing ${framework === "nextjs" ? "basePath" : "base"}: ${existingBasePath}`);
+    setConfigPhase("done");
+  }, [existingBasePath, framework]);
+  const handleOverwrite = useCallback(async () => {
+    if (!configFile) return;
+    const readResult = await shell.exec("cat", [configFile]);
+    if (readResult.exit_code === 0) {
+      await writeConfigFile(configFile, readResult.stdout, mountPath);
+    }
+  }, [configFile, mountPath, shell, writeConfigFile]);
+  useEffect(() => {
+    if (configPhase === "done" || configPhase === "manual") {
+      const timer = setTimeout(() => {
+        if (mountedRef.current) onConnected();
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [configPhase, onConnected]);
+  if (phase === "initial") {
+    return /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("p", { style: { fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }, children: "Connect your GitHub repository to Webflow Cloud. This will open an interactive terminal where you can select your Webflow site." }),
+      /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+        /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onBack, children: "Back" }),
+        /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: handleConnect, children: "Connect" })
+      ] })
+    ] });
+  }
+  if (phase === "waiting") {
+    return /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("div", { className: "webflow-check-status", children: "Waiting for Webflow Cloud setup to complete..." }),
+      /* @__PURE__ */ jsx("p", { style: { fontSize: 12, color: "var(--text-muted)", marginTop: 8 }, children: "Complete the setup in the terminal below." }),
+      /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+        /* @__PURE__ */ jsx("button", { className: "webflow-btn", disabled: true, children: "Back" }),
+        /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, children: "Connecting..." })
+      ] })
+    ] });
+  }
+  if (phase === "error") {
+    return /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("div", { className: "webflow-error-message", children: errorMessage }),
+      /* @__PURE__ */ jsx("span", { className: "webflow-error-paste", children: "I tried to run webflow cloud init but the connection was not established. Can you help me connect my project to Webflow Cloud?" }),
+      /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
+        /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onBack, children: "Back" }),
+        /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: handleReset, children: "Try Again" })
+      ] })
+    ] });
+  }
   return /* @__PURE__ */ jsxs("div", { children: [
-    /* @__PURE__ */ jsx("p", { style: { fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }, children: "Connect your project to a Webflow site. This will open an interactive terminal session to link your GitHub repository to Webflow Cloud." }),
-    /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-footer", children: [
-      /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: onBack, children: "Back" }),
-      /* @__PURE__ */ jsx("button", { className: "btn-primary", disabled: true, title: "Implemented in Plan 02", children: "Connect" })
+    /* @__PURE__ */ jsxs("div", { className: "webflow-success-message", children: [
+      "Connected to Webflow Cloud!",
+      connectionData.siteId ? ` Site: ${connectionData.siteId}` : ""
+    ] }),
+    configPhase === "input" && /* @__PURE__ */ jsxs("div", { style: { marginTop: 12 }, children: [
+      /* @__PURE__ */ jsx("label", { style: { display: "block", fontSize: 12, color: "var(--text-secondary)", marginBottom: 4 }, children: "Mount path for your site:" }),
+      /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 8 }, children: [
+        /* @__PURE__ */ jsx(
+          "input",
+          {
+            type: "text",
+            value: mountPath,
+            onChange: (e) => setMountPath(e.target.value),
+            style: {
+              flex: 1,
+              padding: "6px 10px",
+              fontSize: 13,
+              fontFamily: "monospace",
+              background: "var(--bg-tertiary)",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              color: "var(--text-primary)"
+            }
+          }
+        ),
+        /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: handleApplyMountPath, children: "Apply" })
+      ] })
+    ] }),
+    configPhase === "conflict" && /* @__PURE__ */ jsxs("div", { style: { marginTop: 12 }, children: [
+      /* @__PURE__ */ jsxs("div", { className: "webflow-warning-banner", children: [
+        framework === "nextjs" ? "basePath" : "base",
+        ": ",
+        existingBasePath,
+        " → ",
+        mountPath
+      ] }),
+      /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 8, marginTop: 8 }, children: [
+        /* @__PURE__ */ jsx("button", { className: "webflow-btn", onClick: handleKeepExisting, children: "Keep Existing" }),
+        /* @__PURE__ */ jsx("button", { className: "btn-primary", onClick: handleOverwrite, children: "Update" })
+      ] })
+    ] }),
+    configPhase === "applying" && /* @__PURE__ */ jsx("div", { className: "webflow-check-status", style: { marginTop: 12 }, children: "Updating config..." }),
+    configPhase === "done" && /* @__PURE__ */ jsxs("div", { className: "webflow-success-message", style: { marginTop: 12 }, children: [
+      configMessage,
+      " — Setup complete!"
+    ] }),
+    configPhase === "manual" && /* @__PURE__ */ jsxs("div", { style: { marginTop: 12 }, children: [
+      /* @__PURE__ */ jsx("div", { className: "webflow-warning-banner", children: manualInstructions }),
+      /* @__PURE__ */ jsx("p", { style: { fontSize: 11, color: "var(--text-muted)", marginTop: 8 }, children: "Setup will complete automatically..." })
     ] })
   ] });
 }
 function SetupModal({ onClose, shell, actions, onConnected }) {
   const [currentStep, setCurrentStep] = useState(1);
+  const [detectedFramework, setDetectedFramework] = useState("nextjs");
+  const handleFrameworkNext = useCallback((framework) => {
+    setDetectedFramework(framework);
+    setCurrentStep(2);
+  }, []);
   const handleNext = useCallback(() => {
     setCurrentStep((s) => Math.min(s + 1, 3));
   }, []);
@@ -770,9 +1066,18 @@ function SetupModal({ onClose, shell, actions, onConnected }) {
   return /* @__PURE__ */ jsxs(PlaceholderModal, { title: "Connect to Webflow Cloud", onClose, children: [
     /* @__PURE__ */ jsx(StepIndicator, { currentStep }),
     /* @__PURE__ */ jsxs("div", { className: "webflow-wizard-body", children: [
-      currentStep === 1 && /* @__PURE__ */ jsx(FrameworkStep, { shell, onNext: handleNext }),
+      currentStep === 1 && /* @__PURE__ */ jsx(FrameworkStep, { shell, onNext: handleFrameworkNext }),
       currentStep === 2 && /* @__PURE__ */ jsx(GitCheckStep, { shell, onNext: handleNext, onBack: handleBack }),
-      currentStep === 3 && /* @__PURE__ */ jsx(ConnectStep, { onBack: handleBack })
+      currentStep === 3 && /* @__PURE__ */ jsx(
+        ConnectStep,
+        {
+          shell,
+          actions,
+          onBack: handleBack,
+          onConnected,
+          framework: detectedFramework
+        }
+      )
     ] })
   ] });
 }
