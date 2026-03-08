@@ -21,15 +21,15 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Framework Validation
 
-- [ ] **FRMK-01**: Plugin detects project framework (Next.js or Astro) from package.json
-- [ ] **FRMK-02**: Plugin validates framework version compatibility (Next.js 15+ or Astro) and shows actionable error if incompatible
-- [ ] **FRMK-03**: Plugin generates or validates `webflow.json` with correct framework identifier
+- [x] **FRMK-01**: Plugin detects project framework (Next.js or Astro) from package.json
+- [x] **FRMK-02**: Plugin validates framework version compatibility (Next.js 15+ or Astro) and shows actionable error if incompatible
+- [x] **FRMK-03**: Plugin generates or validates `webflow.json` with correct framework identifier
 
 ### Project Setup
 
 - [ ] **SETUP-01**: Plugin lists user's Webflow sites via API and lets user select one to connect
-- [ ] **SETUP-02**: Plugin provides a connection modal dialog for initial project setup flow
-- [ ] **SETUP-03**: Plugin detects git remote and blocks setup until a GitHub remote exists
+- [x] **SETUP-02**: Plugin provides a connection modal dialog for initial project setup flow
+- [x] **SETUP-03**: Plugin detects git remote and blocks setup until a GitHub remote exists
 - [ ] **SETUP-04**: Plugin auto-configures mount path by setting `basePath` and `assetPrefix` in the framework config file
 - [ ] **SETUP-05**: Plugin runs `webflow cloud init` to establish GitHub repo connection with Webflow Cloud
 
@@ -88,12 +88,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 | AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 2 | Complete |
 | AUTH-03 | Phase 2 | Complete |
-| FRMK-01 | Phase 3 | Pending |
-| FRMK-02 | Phase 3 | Pending |
-| FRMK-03 | Phase 3 | Pending |
+| FRMK-01 | Phase 3 | Complete |
+| FRMK-02 | Phase 3 | Complete |
+| FRMK-03 | Phase 3 | Complete |
 | SETUP-01 | Phase 3 | Pending |
-| SETUP-02 | Phase 3 | Pending |
-| SETUP-03 | Phase 3 | Pending |
+| SETUP-02 | Phase 3 | Complete |
+| SETUP-03 | Phase 3 | Complete |
 | SETUP-04 | Phase 3 | Pending |
 | SETUP-05 | Phase 3 | Pending |
 | UI-01 | Phase 1 | Complete |
