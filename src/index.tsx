@@ -1453,21 +1453,35 @@ function SetupModal({ onClose, shell, actions, onConnected }: {
 // Connected Dropdown
 // =============================================================================
 
-function ConnectedDropdown({ siteId, onLogout }: {
+function ConnectedDropdown({ siteId, dashboardUrl, siteUrl, mountPath, onDisconnect, onLogout }: {
   siteId: string | null;
+  dashboardUrl: string | null;
+  siteUrl: string | null;
+  mountPath: string | null;
+  onDisconnect: () => void;
   onLogout: () => void;
 }) {
+  const { actions } = usePluginContext();
+  const displayUrl = siteUrl || mountPath || 'Connected';
+
   return (
     <div className="webflow-dropdown">
       <div className="webflow-dropdown-inner">
-        <div className="webflow-dropdown-item">
-          <span className="webflow-site-url">{siteId || 'Connected'}</span>
-        </div>
+        <button
+          className="webflow-dropdown-item"
+          onClick={() => siteUrl && actions.openUrl('https://' + siteUrl)}
+          disabled={!siteUrl}
+          title={siteUrl ? siteUrl : 'Site URL not available'}
+        >
+          <span className="webflow-site-url">{displayUrl}</span>
+          {siteUrl && <ExternalLinkIcon />}
+        </button>
         <div className="webflow-dropdown-separator" />
         <button
           className="webflow-dropdown-item"
-          disabled
-          title="Available in Phase 4"
+          onClick={() => dashboardUrl && actions.openUrl(dashboardUrl)}
+          disabled={!dashboardUrl}
+          title={dashboardUrl ? 'Open Webflow Dashboard' : 'Dashboard URL not available'}
         >
           <ExternalLinkIcon />
           <span>Open Dashboard</span>
@@ -1475,9 +1489,15 @@ function ConnectedDropdown({ siteId, onLogout }: {
         <div className="webflow-dropdown-separator" />
         <button
           className="webflow-dropdown-item webflow-dropdown-action"
-          onClick={onLogout}
+          onClick={onDisconnect}
         >
           <DisconnectIcon />
+          <span>Disconnect</span>
+        </button>
+        <button
+          className="webflow-dropdown-item"
+          onClick={onLogout}
+        >
           <span>Log Out</span>
         </button>
       </div>
@@ -1491,7 +1511,7 @@ function ConnectedDropdown({ siteId, onLogout }: {
 
 function WebflowToolbar() {
   const ctx = usePluginContext();
-  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
+  const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
   const [showModal, setShowModal] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -1503,9 +1523,45 @@ function WebflowToolbar() {
     }
     setState('not-authenticated');
     setSiteId(null);
+    setDashboardUrl(null);
+    setSiteDomain(null);
+    setMountPath(null);
     setShowDropdown(false);
     await ctx.storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
-  }, [ctx.shell, ctx.storage, setState, setSiteId]);
+  }, [ctx.shell, ctx.storage, setState, setSiteId, setDashboardUrl, setSiteDomain, setMountPath]);
+
+  const handleDisconnect = useCallback(async () => {
+    if (!window.confirm('Disconnect from Webflow Cloud? You can reconnect anytime.')) return;
+
+    // Set state immediately to avoid race condition
+    setState('not-linked');
+    setShowDropdown(false);
+
+    // Clean webflow.json: remove projectId and mountPath, preserve framework
+    try {
+      const wfResult = await ctx.shell.exec('cat', ['webflow.json']);
+      if (wfResult.exit_code === 0) {
+        const config = JSON.parse(wfResult.stdout);
+        if (config?.cloud) {
+          delete config.cloud.projectId;
+          if (config.cloud.mountPath) delete config.cloud.mountPath;
+          // Preserve config.cloud.framework
+        }
+        const jsonContent = JSON.stringify(config, null, 2);
+        await ctx.shell.exec('sh', ['-c', `cat > webflow.json << 'WEOF'\n${jsonContent}\nWEOF`]);
+      }
+    } catch {
+      // webflow.json may not exist, ignore
+    }
+
+    // Clear connected-state storage
+    setDashboardUrl(null);
+    setSiteDomain(null);
+    setMountPath(null);
+    await ctx.storage.write({ webflowState: 'not-linked', webflowSiteId: siteId, dashboardUrl: null, siteDomain: null, mountPath: null, cachedAt: Date.now() });
+
+    ctx.actions.showToast('Disconnected from Webflow Cloud', 'success');
+  }, [ctx.shell, ctx.storage, ctx.actions, setState, siteId, setDashboardUrl, setSiteDomain, setMountPath]);
 
   // Inject CSS on mount, remove on unmount
   useEffect(() => {
@@ -1626,7 +1682,7 @@ function WebflowToolbar() {
         <WebflowIcon />
         <ConnectedDot />
       </button>
-      {showDropdown && <ConnectedDropdown siteId={siteId} onLogout={handleLogout} />}
+      {showDropdown && <ConnectedDropdown siteId={siteId} dashboardUrl={dashboardUrl} siteUrl={siteDomain && mountPath ? siteDomain + mountPath : siteDomain || null} mountPath={mountPath} onDisconnect={handleDisconnect} onLogout={handleLogout} />}
     </div>
   );
 }
