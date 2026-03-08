@@ -38,12 +38,9 @@ created: 2026-03-08
 
 | Task ID | Plan | Wave | Requirement | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|-----------|-------------------|-------------|--------|
-| 02-01-01 | 01 | 1 | CLI-01 | manual | `npm run build` | N/A | ⬜ pending |
-| 02-01-02 | 01 | 1 | CLI-02 | manual | `npm run build` | N/A | ⬜ pending |
-| 02-01-03 | 01 | 1 | CLI-03 | manual | `npm run build` | N/A | ⬜ pending |
-| 02-02-01 | 02 | 1 | AUTH-01 | manual-only | N/A (requires Ship Studio runtime) | N/A | ⬜ pending |
-| 02-02-02 | 02 | 1 | AUTH-02 | manual-only | N/A (requires Ship Studio runtime) | N/A | ⬜ pending |
-| 02-02-03 | 02 | 1 | AUTH-03 | manual-only | N/A (requires Ship Studio runtime) | N/A | ⬜ pending |
+| 02-01-01 | 01 | 1 | CLI-01, CLI-02, CLI-03 | manual | `npm run build` | N/A | ⬜ pending |
+| 02-01-02 | 01 | 1 | CLI-02, CLI-03 | manual | `npm run build` | N/A | ⬜ pending |
+| 02-01-03 | 01 | 1 | AUTH-01, AUTH-02, AUTH-03 | manual-only | `npm run build` | N/A | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
