@@ -42,13 +42,11 @@ interface PluginContextValue {
 }
 
 export function usePluginContext(): PluginContextValue {
-  const React = (window as any).__SHIPSTUDIO_REACT__;
-  const CtxRef = (window as any).__SHIPSTUDIO_PLUGIN_CONTEXT_REF__;
-  if (CtxRef && React?.useContext) {
-    const ctx = React.useContext(CtxRef) as PluginContextValue | null;
-    if (ctx) return ctx;
-  }
-  throw new Error('Plugin context not available.');
+  const ctx = (window as Record<string, unknown>).__SHIPSTUDIO_PLUGIN_CONTEXT__ as
+    | PluginContextValue
+    | undefined;
+  if (!ctx) throw new Error('Plugin context not available.');
+  return ctx;
 }
 
 export function useShell() {
@@ -107,108 +105,124 @@ function useWebflowStatus(
   const [siteDomain, setSiteDomain] = useState<string | null>(null);
   const [mountPath, setMountPath] = useState<string | null>(null);
   const [mismatchDetected, setMismatchDetected] = useState(false);
-  const mountedRef = useRef(true);
+
+  // Use refs for shell/storage so checkStatus doesn't need them as deps
+  const shellRef = useRef(shell);
+  shellRef.current = shell;
+  const storageRef = useRef(storage);
+  storageRef.current = storage;
 
   const checkStatus = useCallback(async () => {
+    const sh = shellRef.current;
+    const st = storageRef.current;
+
     // Read cached storage to preserve connectedTokenHash across state transitions
     let cachedTokenHash: string | undefined;
     try {
-      const cached = await storage.read();
+      const cached = await st.read();
       cachedTokenHash = cached.connectedTokenHash as string | undefined;
     } catch {
       // No cached state
     }
     // 1. Check CLI installed
-    const versionResult = await shell.exec('webflow', ['--version']);
-    if (!mountedRef.current) return;
-    if (versionResult.exit_code !== 0) {
+    const versionResult = await sh.exec('webflow', ['--version']).catch(() => null);
+    if (!versionResult || versionResult.exit_code !== 0) {
       setState('not-installed');
-      await storage.write({ webflowState: 'not-installed', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
+      await st.write({ webflowState: 'not-installed', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
       return;
     }
 
+    // 1b. Ensure webflow.json exists (CLI requires it for auth)
+    const wfCheck = await sh.exec('test', ['-f', 'webflow.json']).catch(() => null);
+    if (!wfCheck || wfCheck.exit_code !== 0) {
+      await sh.exec('sh', ['-c', 'echo \'{"name":"","cloud":{}}\' > webflow.json']).catch(() => {});
+    }
+
     // 2. Check auth via .env file
-    const envResult = await shell.exec('cat', ['.env']);
-    if (!mountedRef.current) return;
-    const hasToken = envResult.exit_code === 0 &&
+    const envResult = await sh.exec('cat', ['.env']).catch(() => null);
+    const hasToken = envResult && envResult.exit_code === 0 &&
       envResult.stdout.includes('WEBFLOW_SITE_API_TOKEN=');
 
     if (!hasToken) {
       setState('not-authenticated');
       setSiteId(null);
-      await storage.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
+      await st.write({ webflowState: 'not-authenticated', webflowSiteId: null, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
       return;
     }
 
     // 3. Parse site ID if present
-    const siteIdMatch = envResult.stdout.match(/WEBFLOW_SITE_ID=(\S+)/);
+    const siteIdMatch = envResult?.stdout.match(/WEBFLOW_SITE_ID=["']?(\S+?)["']?\s*$/m);
     const parsedSiteId = siteIdMatch ? siteIdMatch[1] : null;
-    if (!mountedRef.current) return;
     setSiteId(parsedSiteId);
 
-    // 4. Check webflow.json for cloud.projectId to distinguish connected from not-linked
+    // 4. Check webflow.json for cloud.projectId OR .env for WEBFLOW_SITE_ID to distinguish connected from not-linked
+    const hasSiteId = envResult && envResult.exit_code === 0 && envResult.stdout.includes('WEBFLOW_SITE_ID=');
+    let hasProjectId = false;
+    let config: any = null;
     try {
-      const wfResult = await shell.exec('cat', ['webflow.json']);
-      if (!mountedRef.current) return;
-      if (wfResult.exit_code === 0) {
-        const config = JSON.parse(wfResult.stdout);
-        if (config?.cloud?.projectId) {
-          const connDashboardUrl = config?.cloud?.dashboardUrl || (parsedSiteId ? `https://webflow.com/dashboard/sites/${parsedSiteId}` : null);
-          const connSiteDomain = config?.cloud?.siteUrl || config?.cloud?.domain || null;
-          const connMountPath = config?.cloud?.mountPath || null;
-          setDashboardUrl(connDashboardUrl);
-          setSiteDomain(connSiteDomain);
-          setMountPath(connMountPath);
-          setState('connected');
-
-          // Token hash comparison for mismatch detection
-          const tokenMatch = envResult.stdout.match(/WEBFLOW_SITE_API_TOKEN=["']?(\S+?)["']?\s*$/m);
-          const tokenValue = tokenMatch ? tokenMatch[1] : null;
-          let hashToStore = cachedTokenHash || null;
-
-          if (tokenValue) {
-            const currentHash = await hashToken(tokenValue);
-            if (cachedTokenHash && cachedTokenHash !== currentHash) {
-              setMismatchDetected(true);
-            } else {
-              setMismatchDetected(false);
-            }
-            // On first connect (no stored hash), store the current hash
-            if (!cachedTokenHash) {
-              hashToStore = currentHash;
-            }
-          } else {
-            setMismatchDetected(false);
-          }
-
-          await storage.write({ webflowState: 'connected', webflowSiteId: parsedSiteId, dashboardUrl: connDashboardUrl, siteDomain: connSiteDomain, mountPath: connMountPath, connectedTokenHash: hashToStore, cachedAt: Date.now() });
-          return;
-        }
+      const wfResult = await sh.exec('cat', ['webflow.json']).catch(() => null);
+      if (wfResult && wfResult.exit_code === 0) {
+        config = JSON.parse(wfResult.stdout);
+        hasProjectId = !!config?.cloud?.projectId;
       }
     } catch {
-      // webflow.json missing or malformed -- fall through to not-linked
+      // webflow.json missing or malformed
     }
 
-    if (!mountedRef.current) return;
+    if (hasProjectId || hasSiteId) {
+      const connDashboardUrl = config?.cloud?.dashboardUrl || 'https://webflow.com/dashboard';
+      const connSiteDomain = config?.cloud?.siteUrl || config?.cloud?.domain || null;
+      const connMountPath = config?.cloud?.mountPath || null;
+      setDashboardUrl(connDashboardUrl);
+      setSiteDomain(connSiteDomain);
+      setMountPath(connMountPath);
+      setState('connected');
+
+      // Token hash comparison for mismatch detection
+      const tokenMatch = envResult?.stdout.match(/WEBFLOW_SITE_API_TOKEN=["']?(\S+?)["']?\s*$/m);
+      const tokenValue = tokenMatch ? tokenMatch[1] : null;
+      let hashToStore = cachedTokenHash || null;
+
+      if (tokenValue) {
+        const currentHash = await hashToken(tokenValue);
+        if (cachedTokenHash && cachedTokenHash !== currentHash) {
+          setMismatchDetected(true);
+        } else {
+          setMismatchDetected(false);
+        }
+        // On first connect (no stored hash), store the current hash
+        if (!cachedTokenHash) {
+          hashToStore = currentHash;
+        }
+      } else {
+        setMismatchDetected(false);
+      }
+
+      await st.write({ webflowState: 'connected', webflowSiteId: parsedSiteId, dashboardUrl: connDashboardUrl, siteDomain: connSiteDomain, mountPath: connMountPath, connectedTokenHash: hashToStore, cachedAt: Date.now() });
+      return;
+    }
+
     setState('not-linked');
-    await storage.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
-  }, [shell, storage]);
+    await st.write({ webflowState: 'not-linked', webflowSiteId: parsedSiteId, dashboardUrl: null, siteDomain: null, mountPath: null, connectedTokenHash: cachedTokenHash || null, cachedAt: Date.now() });
+  }, []);
 
   // On mount: restore cached state, then verify in background
   useEffect(() => {
-    mountedRef.current = true;
-    let cancelled = false;
+    const st = storageRef.current;
 
     const init = async () => {
       // Read cached state for fast startup
       try {
-        const cached = await storage.read();
-        if (!cancelled && cached.webflowState) {
+        const cached = await st.read();
+        if (cached.webflowState) {
           setState(cached.webflowState as WebflowState);
           if (cached.webflowSiteId) {
-            setSiteId(cached.webflowSiteId as string);
+            setSiteId((cached.webflowSiteId as string).replace(/^["']|["']$/g, ''));
           }
-          if (cached.dashboardUrl) setDashboardUrl(cached.dashboardUrl as string);
+          if (cached.dashboardUrl) {
+            // Sanitize: strip any URL-encoded quotes from legacy cached values
+            setDashboardUrl((cached.dashboardUrl as string).replace(/%22|%27/g, ''));
+          }
           if (cached.siteDomain) setSiteDomain(cached.siteDomain as string);
           if (cached.mountPath) setMountPath(cached.mountPath as string);
         }
@@ -217,18 +231,11 @@ function useWebflowStatus(
       }
 
       // Verify in background
-      if (!cancelled) {
-        await checkStatus();
-      }
+      await checkStatus();
     };
 
     init();
-
-    return () => {
-      cancelled = true;
-      mountedRef.current = false;
-    };
-  }, [storage, checkStatus]);
+  }, []);
 
   return { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath, mismatchDetected, setMismatchDetected };
 }
@@ -353,16 +360,35 @@ const WEBFLOW_CSS = `
   color: var(--error, #ef4444);
 }
 
+.webflow-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+}
+
 .webflow-modal {
-  max-width: 480px;
+  width: 400px;
+  max-height: 80vh;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
 }
 
 .webflow-modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
-  font-size: 14px;
+  padding: 14px 16px;
+  font-size: 13px;
   font-weight: 600;
   border-bottom: 1px solid var(--border);
 }
@@ -372,20 +398,30 @@ const WEBFLOW_CSS = `
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 4px;
-  font-size: 16px;
+  padding: 2px 6px;
+  font-size: 14px;
   line-height: 1;
+  border-radius: 4px;
+  opacity: 0.4;
 }
 
 .webflow-modal-header button:hover {
-  color: var(--text-primary);
+  opacity: 0.8;
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .webflow-modal-body {
-  padding: 20px;
+  padding: 12px 16px 16px;
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-secondary);
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.webflow-modal-body p {
+  margin: 12px 0 0;
 }
 
 .webflow-modal-body code {
@@ -413,7 +449,35 @@ const WEBFLOW_CSS = `
 }
 
 .webflow-btn:hover {
-  opacity: 0.85;
+  background: var(--bg-tertiary);
+}
+
+.webflow-btn-primary {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  border: none;
+  background: var(--action);
+  color: var(--action-text);
+  cursor: pointer;
+  transition: filter 0.12s, opacity 0.12s;
+}
+
+.webflow-btn-primary:hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+.webflow-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.webflow-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .webflow-btn:disabled {
@@ -570,8 +634,8 @@ const WEBFLOW_CSS = `
 
 function WebflowIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M17.802 8.56s-1.946 6.103-2.105 6.607a4778.8 4778.8 0 0 0-1.484-11.473c-3.316 0-5.089 2.36-6.026 4.851l-2.565 6.637c-.015-.476-.36-6.565-.36-6.565-.204-3.052-3-4.91-5.262-4.91l2.739 16.6c3.474-.015 5.347-2.361 6.328-4.852 0 0 2.09-5.398 2.176-5.643.015.23 1.5 10.494 1.5 10.494 3.488 0 5.362-2.202 6.37-4.606L24 3.708c-3.445 0-5.261 2.346-6.198 4.851Z" />
+    <svg width="14" height="14" viewBox="0 0 1080 674" fill="currentColor">
+      <path fillRule="evenodd" clipRule="evenodd" d="M1080 0L735.385 673.684H411.695L555.915 394.481H549.444C430.463 548.934 252.941 650.61 -0.000976562 673.684V398.344C-0.000976562 398.344 161.812 388.787 256.938 288.776H-0.000976562V0.0053214H288.77V237.515L295.252 237.489L413.254 0.0053214H631.644V236.009L638.125 235.999L760.555 0H1080Z" />
     </svg>
   );
 }
@@ -611,6 +675,40 @@ function ConnectedDot() {
 // Modal Components
 // =============================================================================
 
+function ConfirmModal({ title, message, confirmLabel, onConfirm, onCancel }: {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [onCancel]);
+
+  return (
+    <div className="webflow-overlay" onClick={onCancel}>
+      <div className="webflow-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="webflow-modal-header">
+          <span>{title}</span>
+          <button onClick={onCancel} aria-label="Close">✕</button>
+        </div>
+        <div className="webflow-modal-body">
+          <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>{message}</p>
+          <div className="webflow-modal-actions">
+            <button className="webflow-btn" onClick={onCancel}>Cancel</button>
+            <button className="webflow-btn-primary" onClick={onConfirm}>{confirmLabel || 'Confirm'}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PlaceholderModal({ title, children, onClose }: {
   title: string;
   children: React.ReactNode;
@@ -625,11 +723,11 @@ function PlaceholderModal({ title, children, onClose }: {
   }, [onClose]);
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal webflow-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="webflow-overlay" onClick={onClose}>
+      <div className="webflow-modal" onClick={(e) => e.stopPropagation()}>
         <div className="webflow-modal-header">
           <span>{title}</span>
-          <button onClick={onClose} aria-label="Close">&times;</button>
+          <button onClick={onClose} aria-label="Close">✕</button>
         </div>
         <div className="webflow-modal-body">
           {children}
@@ -652,13 +750,13 @@ function InstallModal({ onClose, onInstallComplete, shell }: {
   useEffect(() => {
     let cancelled = false;
     const checkLockFiles = async () => {
-      const yarnCheck = await shell.exec('test', ['-f', 'yarn.lock']);
-      if (!cancelled && yarnCheck.exit_code === 0) {
+      const yarnCheck = await shell.exec('test', ['-f', 'yarn.lock']).catch(() => null);
+      if (!cancelled && yarnCheck?.exit_code === 0) {
         setLockFileWarning('yarn.lock');
         return;
       }
-      const pnpmCheck = await shell.exec('test', ['-f', 'pnpm-lock.yaml']);
-      if (!cancelled && pnpmCheck.exit_code === 0) {
+      const pnpmCheck = await shell.exec('test', ['-f', 'pnpm-lock.yaml']).catch(() => null);
+      if (!cancelled && pnpmCheck?.exit_code === 0) {
         setLockFileWarning('pnpm-lock.yaml');
       }
     };
@@ -688,31 +786,24 @@ function InstallModal({ onClose, onInstallComplete, shell }: {
 
   return (
     <PlaceholderModal title="Install Webflow CLI" onClose={onClose}>
-      <p>
-        The Webflow CLI is required to connect your project to Webflow Cloud.
-        Install it globally using npm:
-      </p>
-      <code>npm install -g @webflow/webflow-cli</code>
+      <p>The Webflow CLI is required to connect your project to Webflow Cloud.</p>
 
       {lockFileWarning && (
-        <div className="webflow-warning-banner" style={{ marginTop: 12 }}>
-          Found <strong>{lockFileWarning}</strong>. Webflow Cloud requires npm. Remove the lock file and run <code style={{ display: 'inline', background: 'none', border: 'none', padding: 0, margin: 0, fontSize: 'inherit', color: 'inherit' }}>npm install</code> before installing the CLI.
+        <div className="webflow-warning-banner" style={{ marginTop: 8 }}>
+          Found <strong>{lockFileWarning}</strong>. Webflow Cloud requires npm. Remove the lock file first.
         </div>
       )}
 
       {installError && (
-        <div className="webflow-error-message">
+        <div className="webflow-error-message" style={{ marginTop: 8 }}>
           <strong>Installation failed:</strong> {installError}
-          <span className="webflow-error-paste">
-            I tried to install the Webflow CLI but got this error: {installError}. Can you help me install @webflow/webflow-cli globally?
-          </span>
         </div>
       )}
 
-      <div className="modal-actions" style={{ marginTop: 20 }}>
+      <div className="webflow-modal-actions" style={{ marginTop: 16 }}>
         <button className="webflow-btn" onClick={onClose} disabled={installing}>Cancel</button>
         <button
-          className="btn-primary"
+          className="webflow-btn-primary"
           disabled={!!lockFileWarning || installing}
           onClick={handleInstall}
         >
@@ -737,10 +828,11 @@ function AuthModal({ onClose, onAuthComplete, actions, setIsLoggingIn }: {
     onClose();
     try {
       await actions.openTerminal('webflow', ['auth', 'login'], { title: 'Webflow Account' });
-      // Terminal closed -- re-check auth status
-      onAuthComplete();
+    } catch {
+      // Terminal may fail if process exits early — still re-check
     } finally {
       setIsLoggingIn(false);
+      onAuthComplete();
     }
   }, [actions, onAuthComplete, onClose, setIsLoggingIn]);
 
@@ -751,10 +843,10 @@ function AuthModal({ onClose, onAuthComplete, actions, setIsLoggingIn }: {
         project to Webflow Cloud. This will open an interactive login session
         in the terminal.
       </p>
-      <div className="modal-actions" style={{ marginTop: 20 }}>
+      <div className="webflow-modal-actions" style={{ marginTop: 20 }}>
         <button className="webflow-btn" onClick={onClose} disabled={loggingIn}>Cancel</button>
         <button
-          className="btn-primary"
+          className="webflow-btn-primary"
           onClick={handleLogin}
           disabled={loggingIn}
         >
@@ -769,35 +861,447 @@ function AuthModal({ onClose, onAuthComplete, actions, setIsLoggingIn }: {
 // Step Indicator
 // =============================================================================
 
-const WIZARD_STEPS = ['Framework', 'Git', 'Connect'] as const;
+// (StepIndicator removed — SetupModal is now a single-screen flow)
 
-function StepIndicator({ currentStep }: { currentStep: number }) {
+// =============================================================================
+// Setup Modal (single-screen auto-check flow)
+// =============================================================================
+
+type SetupStatus = 'checking' | 'ready' | 'connecting' | 'configuring' | 'done' | 'next-steps' | 'error';
+
+function SetupModal({ onClose, shell, actions, onConnected }: {
+  onClose: () => void;
+  shell: PluginContextValue['shell'];
+  actions: PluginContextValue['actions'];
+  onConnected: () => void;
+}) {
+  const [status, setStatus] = useState<SetupStatus>('checking');
+  const [framework, setFramework] = useState<'nextjs' | 'astro' | null>(null);
+  const [frameworkVersion, setFrameworkVersion] = useState('');
+  const [gitRemote, setGitRemote] = useState<string | null>(null);
+  const [issues, setIssues] = useState<string[]>([]);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [nextStepsGit, setNextStepsGit] = useState<{ hasUncommitted: boolean; hasUnpushed: boolean; branch: string } | null>(null);
+  const [dashboardUrl, setDashboardUrl] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // Check git status and dashboard URL when entering next-steps
+  useEffect(() => {
+    if (status !== 'next-steps') return;
+    (async () => {
+      // Read dashboard URL from webflow.json
+      try {
+        const wfResult = await shell.exec('cat', ['webflow.json']).catch(() => null);
+        if (wfResult && wfResult.exit_code === 0) {
+          const config = JSON.parse(wfResult.stdout);
+          if (config?.cloud?.dashboardUrl) setDashboardUrl(config.cloud.dashboardUrl);
+        }
+      } catch {}
+
+      // Check for uncommitted changes
+      let hasUncommitted = false;
+      let hasUnpushed = false;
+      let branch = 'main';
+      try {
+        const statusResult = await shell.exec('git', ['status', '--porcelain']);
+        if (statusResult.exit_code === 0 && statusResult.stdout.trim()) {
+          hasUncommitted = true;
+        }
+      } catch {}
+
+      // Get current branch
+      try {
+        const branchResult = await shell.exec('git', ['branch', '--show-current']);
+        if (branchResult.exit_code === 0 && branchResult.stdout.trim()) {
+          branch = branchResult.stdout.trim();
+        }
+      } catch {}
+
+      // Check for unpushed commits
+      try {
+        const logResult = await shell.exec('git', ['log', `origin/${branch}..HEAD`, '--oneline']);
+        if (logResult.exit_code === 0 && logResult.stdout.trim()) {
+          hasUnpushed = true;
+        }
+      } catch {
+        // If origin/branch doesn't exist, everything is unpushed
+        hasUnpushed = true;
+      }
+
+      if (mountedRef.current) {
+        setNextStepsGit({ hasUncommitted, hasUnpushed, branch });
+      }
+    })();
+  }, [status, shell]);
+
+  // Auto-run all checks on mount
+  const runChecks = useCallback(async () => {
+    setStatus('checking');
+    setIssues([]);
+    const problems: string[] = [];
+
+    // 1. Check framework
+    const pkgResult = await shell.exec('cat', ['package.json']).catch(() => null);
+    if (!mountedRef.current) return;
+
+    if (!pkgResult || pkgResult.exit_code !== 0) {
+      problems.push('No package.json found in project root.');
+    } else {
+      try {
+        const pkg = JSON.parse(pkgResult.stdout);
+        const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+
+        if (deps['next']) {
+          const version = deps['next'];
+          const cleaned = version.replace(/[\^~>=<\s]/g, '');
+          const major = parseInt(cleaned.split('.')[0], 10);
+          if (!isNaN(major) && major < 15) {
+            problems.push(`Next.js ${cleaned} detected — Webflow Cloud requires 15+.`);
+          } else {
+            setFramework('nextjs');
+            setFrameworkVersion(cleaned);
+          }
+        } else if (deps['astro']) {
+          setFramework('astro');
+          setFrameworkVersion(deps['astro'].replace(/[\^~>=<\s]/g, ''));
+        } else {
+          problems.push('No supported framework found. Webflow Cloud requires Next.js 15+ or Astro.');
+        }
+      } catch {
+        problems.push('Failed to parse package.json.');
+      }
+    }
+
+    // 2. Check git remote
+    const remoteResult = await shell.exec('git', ['remote', '-v']).catch(() => null);
+    if (!mountedRef.current) return;
+
+    if (!remoteResult || remoteResult.exit_code !== 0) {
+      problems.push('Not a git repository. Run git init first.');
+    } else {
+      const lines = remoteResult.stdout.split('\n').filter((l: string) => l.trim());
+      const githubLine = lines.find((l: string) => l.includes('github.com'));
+      if (githubLine) {
+        const urlMatch = githubLine.match(/\t(.+)\s+\(/);
+        setGitRemote(urlMatch ? urlMatch[1] : 'github.com');
+      } else if (lines.some((l: string) => l.includes('gitlab.com'))) {
+        problems.push('Webflow Cloud requires GitHub. Your remote points to GitLab.');
+      } else if (lines.some((l: string) => l.includes('bitbucket.org'))) {
+        problems.push('Webflow Cloud requires GitHub. Your remote points to Bitbucket.');
+      } else if (lines.length === 0) {
+        problems.push('No git remote found. Add one with: git remote add origin <github-url>');
+      } else {
+        problems.push('No GitHub remote found.');
+      }
+    }
+
+    // 3. Ensure webflow.json has framework
+    if (problems.length === 0) {
+      // We have a valid framework — write it to webflow.json
+      let config: Record<string, any> = {};
+      const existingResult = await shell.exec('cat', ['webflow.json']).catch(() => null);
+      if (existingResult && existingResult.exit_code === 0) {
+        try { config = JSON.parse(existingResult.stdout); } catch {}
+      }
+      if (!config.cloud) config.cloud = {};
+      const fw = deps_framework();
+      if (fw) config.cloud.framework = fw;
+      const jsonContent = JSON.stringify(config, null, 2);
+      await shell.exec('sh', ['-c', `cat > webflow.json << 'WEOF'\n${jsonContent}\nWEOF`]).catch(() => {});
+    }
+
+    if (!mountedRef.current) return;
+    setIssues(problems);
+    setStatus(problems.length > 0 ? 'error' : 'ready');
+
+    function deps_framework() {
+      return framework || null;
+    }
+  }, [shell]);
+
+  useEffect(() => {
+    runChecks();
+  }, []);
+
+  // Connect handler
+  const handleConnect = useCallback(async () => {
+    setStatus('connecting');
+    setErrorMessage('');
+
+    try {
+      await actions.openTerminal('webflow', ['cloud', 'init']);
+    } catch { /* terminal may close with error */ }
+
+    if (!mountedRef.current) return;
+
+    // Detect connection result
+    let connected = false;
+    try {
+      const envResult = await shell.exec('cat', ['.env']).catch(() => null);
+      const wfResult = await shell.exec('cat', ['webflow.json']).catch(() => null);
+      const hasSiteId = envResult && envResult.exit_code === 0 && envResult.stdout.includes('WEBFLOW_SITE_ID=');
+      let hasProjectId = false;
+      if (wfResult && wfResult.exit_code === 0) {
+        try {
+          const config = JSON.parse(wfResult.stdout);
+          hasProjectId = !!config?.cloud?.projectId;
+        } catch {}
+      }
+      connected = !!(hasSiteId || hasProjectId);
+    } catch {}
+
+    if (!mountedRef.current) return;
+
+    if (connected) {
+      // Auto-configure mount path
+      if (framework) {
+        setStatus('configuring');
+        await autoConfigureMountPath(framework);
+      }
+      if (!mountedRef.current) return;
+      setStatus('next-steps');
+    } else {
+      setStatus('error');
+      setErrorMessage('Connection was not completed. Try again.');
+    }
+  }, [actions, shell, framework, onConnected]);
+
+  // Auto-configure mount path in framework config
+  const autoConfigureMountPath = useCallback(async (fw: 'nextjs' | 'astro') => {
+    // Read mount path from webflow.json
+    let mountPath = '/app';
+    try {
+      const wfResult = await shell.exec('cat', ['webflow.json']).catch(() => null);
+      if (wfResult && wfResult.exit_code === 0) {
+        const config = JSON.parse(wfResult.stdout);
+        if (config?.cloud?.mountPath) mountPath = config.cloud.mountPath;
+      }
+    } catch {}
+
+    // Find config file
+    const configFiles = fw === 'nextjs'
+      ? ['next.config.ts', 'next.config.mjs', 'next.config.js']
+      : ['astro.config.mjs', 'astro.config.js', 'astro.config.ts'];
+
+    let foundFile: string | null = null;
+    for (const f of configFiles) {
+      const check = await shell.exec('test', ['-f', f]).catch(() => null);
+      if (check && check.exit_code === 0) { foundFile = f; break; }
+    }
+    if (!foundFile) return;
+
+    const readResult = await shell.exec('cat', [foundFile]).catch(() => null);
+    if (!readResult || readResult.exit_code !== 0) return;
+
+    let content = readResult.stdout;
+    let modified = content;
+    let applied = false;
+
+    if (fw === 'nextjs') {
+      if (/basePath\s*:/.test(content)) {
+        modified = content.replace(/basePath\s*:\s*['"][^'"]*['"]/, `basePath: '${mountPath}'`);
+        modified = modified.replace(/assetPrefix\s*:\s*['"][^'"]*['"]/, `assetPrefix: '${mountPath}'`);
+        if (!/assetPrefix\s*:/.test(modified)) {
+          modified = modified.replace(/basePath\s*:\s*'[^']*'/, `basePath: '${mountPath}',\n  assetPrefix: '${mountPath}'`);
+        }
+        applied = true;
+      } else {
+        for (const pat of [/const\s+nextConfig\s*(?::\s*NextConfig\s*)?=\s*\{/, /export\s+default\s*\{/, /module\.exports\s*=\s*\{/]) {
+          if (pat.test(modified)) {
+            modified = modified.replace(pat, (m) => `${m}\n  basePath: '${mountPath}',\n  assetPrefix: '${mountPath}',`);
+            applied = true;
+            break;
+          }
+        }
+      }
+    } else {
+      if (/base\s*:/.test(content)) {
+        modified = content.replace(/base\s*:\s*['"][^'"]*['"]/, `base: '${mountPath}'`);
+        if (/assetsPrefix/.test(modified)) {
+          modified = modified.replace(/assetsPrefix\s*:\s*['"][^'"]*['"]/, `assetsPrefix: '${mountPath}'`);
+        } else {
+          modified = modified.replace(/base\s*:\s*'[^']*'/, `base: '${mountPath}',\n  build: { assetsPrefix: '${mountPath}' }`);
+        }
+        applied = true;
+      } else if (/defineConfig\s*\(\s*\{/.test(modified)) {
+        modified = modified.replace(/defineConfig\s*\(\s*\{/, (m) => `${m}\n  base: '${mountPath}',\n  build: { assetsPrefix: '${mountPath}' },`);
+        applied = true;
+      }
+    }
+
+    if (applied && modified !== content) {
+      const escaped = modified.replace(/'/g, "'\\''");
+      await shell.exec('sh', ['-c', `printf '%s' '${escaped}' > '${foundFile}'`]).catch(() => {});
+    }
+  }, [shell]);
+
+  const frameworkLabel = framework === 'nextjs' ? 'Next.js' : framework === 'astro' ? 'Astro' : null;
+
+  // Hide modal entirely while terminal is open so it doesn't block interaction
+  if (status === 'connecting') {
+    return null;
+  }
+
   return (
-    <div className="webflow-wizard-steps">
-      {WIZARD_STEPS.map((label, i) => {
-        const stepNum = i + 1;
-        const isComplete = stepNum < currentStep;
-        const isActive = stepNum === currentStep;
-        return (
-          <div key={label} style={{ display: 'flex', alignItems: 'center' }}>
-            {i > 0 && <div className="webflow-wizard-step-line" />}
-            <div className={`webflow-wizard-step${isActive ? ' webflow-wizard-step-active' : ''}${isComplete ? ' webflow-wizard-step-complete' : ''}`}>
-              <span className="webflow-wizard-step-circle">
-                {isComplete ? '\u2713' : stepNum}
-              </span>
-              <span className="webflow-wizard-step-label">{label}</span>
+    <PlaceholderModal title={status === 'next-steps' ? 'Finish setup in Webflow' : 'Connect to Webflow Cloud'} onClose={status === 'next-steps' ? onConnected : onClose}>
+      {status === 'checking' && (
+        <p style={{ color: 'var(--text-muted)' }}>Checking project...</p>
+      )}
+
+      {status === 'ready' && (
+        <>
+          <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '0 0 12px', lineHeight: 1.5 }}>
+            This plugin configures your local project for Webflow Cloud &mdash; setting up the
+            CLI connection, environment variables, and framework mount path. You'll finish the
+            deployment setup in the Webflow dashboard afterward.
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--success, #22c55e)' }}>
+              <span>✓</span> {frameworkLabel} {frameworkVersion}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--success, #22c55e)' }}>
+              <span>✓</span> GitHub remote connected
             </div>
           </div>
-        );
-      })}
-    </div>
+          <div className="webflow-modal-actions">
+            <button className="webflow-btn" onClick={onClose}>Cancel</button>
+            <button className="webflow-btn-primary" onClick={handleConnect}>Connect</button>
+          </div>
+        </>
+      )}
+
+      {status === 'configuring' && (
+        <p style={{ color: 'var(--text-muted)' }}>Configuring mount path...</p>
+      )}
+
+      {status === 'done' && (
+        <div style={{ color: 'var(--success, #22c55e)', fontSize: 13 }}>
+          ✓ Connected to Webflow Cloud!
+        </div>
+      )}
+
+      {status === 'next-steps' && (
+        <>
+          <div className="webflow-success-message" style={{ marginBottom: 12 }}>
+            ✓ Local project configured for Webflow Cloud
+          </div>
+
+          <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '0 0 14px', lineHeight: 1.5 }}>
+            Your project's environment variables and framework config have been set up.
+            To finish connecting deployments, you'll need to complete a few steps in the
+            Webflow dashboard &mdash; the Webflow API doesn't support this part yet, so it
+            has to be done there.
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, color: 'var(--text-secondary)' }}>
+            {/* Step 1: Commit & push */}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 20, height: 20, borderRadius: '50%', fontSize: 11, fontWeight: 600, flexShrink: 0,
+                background: 'var(--bg-tertiary)', color: 'var(--text-muted)', border: '1px solid var(--border)',
+              }}>1</span>
+              <div style={{ paddingTop: 1 }}>
+                <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>Commit &amp; push to GitHub</span>
+                {nextStepsGit ? (
+                  <div style={{ marginTop: 4, fontSize: 11, color: 'var(--text-muted)' }}>
+                    {nextStepsGit.hasUncommitted && (
+                      <div style={{ marginBottom: 2 }}>You have uncommitted changes &mdash; commit them first.</div>
+                    )}
+                    {nextStepsGit.hasUnpushed && (
+                      <div>
+                        Push with: <code style={{ display: 'inline', background: 'var(--bg-tertiary)', padding: '1px 5px', borderRadius: 3, fontSize: 11, border: 'none', margin: 0 }}>git push origin {nextStepsGit.branch}</code>
+                      </div>
+                    )}
+                    {!nextStepsGit.hasUncommitted && !nextStepsGit.hasUnpushed && (
+                      <div style={{ color: 'var(--success, #22c55e)' }}>✓ Already up to date with remote.</div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ marginTop: 4, fontSize: 11, color: 'var(--text-muted)' }}>Checking...</div>
+                )}
+              </div>
+            </div>
+
+            {/* Step 2: Connect GitHub on Webflow dashboard */}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 20, height: 20, borderRadius: '50%', fontSize: 11, fontWeight: 600, flexShrink: 0,
+                background: 'var(--bg-tertiary)', color: 'var(--text-muted)', border: '1px solid var(--border)',
+              }}>2</span>
+              <div style={{ paddingTop: 1 }}>
+                <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>Log in to GitHub on the Webflow dashboard</span>
+                <div style={{ marginTop: 4, fontSize: 11, color: 'var(--text-muted)' }}>
+                  Go to your site's Webflow Cloud page and click <strong>"Log in to GitHub"</strong>.
+                </div>
+              </div>
+            </div>
+
+            {/* Step 3: Select repo & deploy */}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 20, height: 20, borderRadius: '50%', fontSize: 11, fontWeight: 600, flexShrink: 0,
+                background: 'var(--bg-tertiary)', color: 'var(--text-muted)', border: '1px solid var(--border)',
+              }}>3</span>
+              <div style={{ paddingTop: 1 }}>
+                <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>Select your repository &amp; deploy</span>
+                <div style={{ marginTop: 4, fontSize: 11, color: 'var(--text-muted)' }}>
+                  Pick your GitHub repo on the dashboard. Deploys will trigger automatically on every push.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="webflow-modal-actions" style={{ marginTop: 16 }}>
+            {dashboardUrl && (
+              <button className="webflow-btn" onClick={() => actions.openUrl(dashboardUrl)}>
+                Open Dashboard
+              </button>
+            )}
+            <button className="webflow-btn-primary" onClick={onConnected}>Done</button>
+          </div>
+        </>
+      )}
+
+      {status === 'error' && issues.length > 0 && (
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+            {issues.map((issue, i) => (
+              <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, color: 'var(--error, #ef4444)' }}>
+                <span>✗</span> <span>{issue}</span>
+              </div>
+            ))}
+          </div>
+          <div className="webflow-modal-actions">
+            <button className="webflow-btn" onClick={onClose}>Cancel</button>
+            <button className="webflow-btn-primary" onClick={runChecks}>Re-check</button>
+          </div>
+        </>
+      )}
+
+      {status === 'error' && issues.length === 0 && (
+        <>
+          <div style={{ color: 'var(--error, #ef4444)', fontSize: 12 }}>
+            {errorMessage || 'Something went wrong.'}
+          </div>
+          <div className="webflow-modal-actions">
+            <button className="webflow-btn" onClick={onClose}>Cancel</button>
+            <button className="webflow-btn-primary" onClick={handleConnect}>Try Again</button>
+          </div>
+        </>
+      )}
+    </PlaceholderModal>
   );
 }
 
-// =============================================================================
-// Framework Check Step (Step 1)
-// =============================================================================
-
+// Legacy types kept for reference but unused
 type FrameworkResult = {
   status: 'loading' | 'success' | 'error';
   framework?: 'nextjs' | 'astro';
@@ -914,7 +1418,7 @@ function FrameworkStep({ shell, onNext }: {
             <span />
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="webflow-btn" onClick={runDetection}>Re-check</button>
-              <button className="btn-primary" disabled>Next</button>
+              <button className="webflow-btn-primary" disabled>Next</button>
             </div>
           </div>
         </>
@@ -927,7 +1431,7 @@ function FrameworkStep({ shell, onNext }: {
             <span />
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="webflow-btn" onClick={runDetection}>Re-check</button>
-              <button className="btn-primary" onClick={() => result.framework && onNext(result.framework)}>Next</button>
+              <button className="webflow-btn-primary" onClick={() => result.framework && onNext(result.framework)}>Next</button>
             </div>
           </div>
         </>
@@ -1038,7 +1542,7 @@ function GitCheckStep({ shell, onNext, onBack }: {
             <button className="webflow-btn" onClick={onBack}>Back</button>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="webflow-btn" onClick={runCheck}>Re-check</button>
-              <button className="btn-primary" disabled>Next</button>
+              <button className="webflow-btn-primary" disabled>Next</button>
             </div>
           </div>
         </>
@@ -1051,7 +1555,7 @@ function GitCheckStep({ shell, onNext, onBack }: {
             <button className="webflow-btn" onClick={onBack}>Back</button>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="webflow-btn" onClick={runCheck}>Re-check</button>
-              <button className="btn-primary" onClick={onNext}>Next</button>
+              <button className="webflow-btn-primary" onClick={onNext}>Next</button>
             </div>
           </div>
         </>
@@ -1115,7 +1619,7 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
         if (config?.cloud?.projectId) projectId = config.cloud.projectId;
         if (config?.cloud?.mountPath) detectedMountPath = config.cloud.mountPath;
         detectedSiteDomain = config?.cloud?.siteUrl || config?.cloud?.domain || null;
-        detectedDashboardUrl = config?.cloud?.dashboardUrl || (siteId ? `https://webflow.com/dashboard/sites/${siteId}` : null);
+        detectedDashboardUrl = config?.cloud?.dashboardUrl || 'https://webflow.com/dashboard';
       }
     } catch { /* ignore */ }
 
@@ -1332,7 +1836,7 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
         </p>
         <div className="webflow-wizard-footer">
           <button className="webflow-btn" onClick={onBack}>Back</button>
-          <button className="btn-primary" onClick={handleConnect}>Connect</button>
+          <button className="webflow-btn-primary" onClick={handleConnect}>Connect</button>
         </div>
       </div>
     );
@@ -1350,7 +1854,7 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
         </p>
         <div className="webflow-wizard-footer">
           <button className="webflow-btn" disabled>Back</button>
-          <button className="btn-primary" disabled>Connecting...</button>
+          <button className="webflow-btn-primary" disabled>Connecting...</button>
         </div>
       </div>
     );
@@ -1368,7 +1872,7 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
         </span>
         <div className="webflow-wizard-footer">
           <button className="webflow-btn" onClick={onBack}>Back</button>
-          <button className="btn-primary" onClick={handleReset}>Try Again</button>
+          <button className="webflow-btn-primary" onClick={handleReset}>Try Again</button>
         </div>
       </div>
     );
@@ -1402,7 +1906,7 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
                 color: 'var(--text-primary)',
               }}
             />
-            <button className="btn-primary" onClick={handleApplyMountPath}>Apply</button>
+            <button className="webflow-btn-primary" onClick={handleApplyMountPath}>Apply</button>
           </div>
         </div>
       )}
@@ -1414,7 +1918,7 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
             <button className="webflow-btn" onClick={handleKeepExisting}>Keep Existing</button>
-            <button className="btn-primary" onClick={handleOverwrite}>Update</button>
+            <button className="webflow-btn-primary" onClick={handleOverwrite}>Update</button>
           </div>
         </div>
       )}
@@ -1441,55 +1945,7 @@ function ConnectStep({ shell, actions, onBack, onConnected, framework }: {
   );
 }
 
-// =============================================================================
-// Setup Modal (3-Step Wizard)
-// =============================================================================
-
-function SetupModal({ onClose, shell, actions, onConnected }: {
-  onClose: () => void;
-  shell: PluginContextValue['shell'];
-  actions: PluginContextValue['actions'];
-  onConnected: () => void;
-}) {
-  const [currentStep, setCurrentStep] = useState(1);
-  const [detectedFramework, setDetectedFramework] = useState<'nextjs' | 'astro'>('nextjs');
-
-  const handleFrameworkNext = useCallback((framework: 'nextjs' | 'astro') => {
-    setDetectedFramework(framework);
-    setCurrentStep(2);
-  }, []);
-
-  const handleNext = useCallback(() => {
-    setCurrentStep((s) => Math.min(s + 1, 3));
-  }, []);
-
-  const handleBack = useCallback(() => {
-    setCurrentStep((s) => Math.max(s - 1, 1));
-  }, []);
-
-  return (
-    <PlaceholderModal title="Connect to Webflow Cloud" onClose={onClose}>
-      <StepIndicator currentStep={currentStep} />
-      <div className="webflow-wizard-body">
-        {currentStep === 1 && (
-          <FrameworkStep shell={shell} onNext={handleFrameworkNext} />
-        )}
-        {currentStep === 2 && (
-          <GitCheckStep shell={shell} onNext={handleNext} onBack={handleBack} />
-        )}
-        {currentStep === 3 && (
-          <ConnectStep
-            shell={shell}
-            actions={actions}
-            onBack={handleBack}
-            onConnected={onConnected}
-            framework={detectedFramework}
-          />
-        )}
-      </div>
-    </PlaceholderModal>
-  );
-}
+// Old 3-step wizard removed — SetupModal is now defined above as a single-screen flow
 
 // =============================================================================
 // Connected Dropdown
@@ -1577,6 +2033,7 @@ function WebflowToolbar() {
   const { state, siteId, isLoggingIn, checkStatus, setState, setIsLoggingIn, setSiteId, dashboardUrl, siteDomain, mountPath, setDashboardUrl, setSiteDomain, setMountPath, mismatchDetected, setMismatchDetected } = useWebflowStatus(ctx.shell, ctx.storage, ctx.project);
   const [showModal, setShowModal] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [showConfirm, setShowConfirm] = useState<'disconnect' | null>(null);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -1594,11 +2051,10 @@ function WebflowToolbar() {
   }, [ctx.shell, ctx.storage, setState, setSiteId, setDashboardUrl, setSiteDomain, setMountPath]);
 
   const handleDisconnect = useCallback(async () => {
-    if (!window.confirm('Disconnect from Webflow Cloud? You can reconnect anytime.')) return;
-
     // Set state immediately to avoid race condition
     setState('not-linked');
     setShowDropdown(false);
+    setShowConfirm(null);
 
     // Clean webflow.json: remove projectId and mountPath, preserve framework
     try {
@@ -1700,7 +2156,7 @@ function WebflowToolbar() {
   // Not installed state
   if (state === 'not-installed') {
     return (
-      <>
+      <div className="webflow-button-container">
         <button
           className="toolbar-icon-btn webflow-button webflow-button-not-installed"
           onClick={(e) => {
@@ -1716,14 +2172,14 @@ function WebflowToolbar() {
           <WarningBadge />
         </button>
         {showModal && <InstallModal onClose={() => setShowModal(false)} onInstallComplete={() => checkStatus()} shell={ctx.shell} />}
-      </>
+      </div>
     );
   }
 
   // Not authenticated state
   if (state === 'not-authenticated') {
     return (
-      <>
+      <div className="webflow-button-container">
         <button
           className={`toolbar-icon-btn webflow-button webflow-button-not-auth${isLoggingIn ? ' webflow-button-logging-in' : ''}`}
           onClick={(e) => {
@@ -1738,14 +2194,14 @@ function WebflowToolbar() {
           <WebflowIcon />
         </button>
         {showModal && <AuthModal onClose={() => setShowModal(false)} onAuthComplete={() => checkStatus()} actions={ctx.actions} setIsLoggingIn={setIsLoggingIn} />}
-      </>
+      </div>
     );
   }
 
   // Not linked state
   if (state === 'not-linked') {
     return (
-      <>
+      <div className="webflow-button-container">
         <button
           className="toolbar-icon-btn webflow-button webflow-button-not-linked"
           onClick={(e) => {
@@ -1760,7 +2216,7 @@ function WebflowToolbar() {
           <WebflowIcon />
         </button>
         {showModal && <SetupModal onClose={() => setShowModal(false)} shell={ctx.shell} actions={ctx.actions} onConnected={() => { setShowModal(false); checkStatus(); }} />}
-      </>
+      </div>
     );
   }
 
@@ -1779,7 +2235,16 @@ function WebflowToolbar() {
         <WebflowIcon />
         <ConnectedDot />
       </button>
-      {showDropdown && <ConnectedDropdown siteId={siteId} dashboardUrl={dashboardUrl} siteUrl={siteDomain && mountPath ? siteDomain + mountPath : siteDomain || null} mountPath={mountPath} onDisconnect={handleDisconnect} onLogout={handleLogout} mismatchDetected={mismatchDetected} onReconnect={handleReconnect} />}
+      {showDropdown && <ConnectedDropdown siteId={siteId} dashboardUrl={dashboardUrl} siteUrl={siteDomain && mountPath ? siteDomain + mountPath : siteDomain || null} mountPath={mountPath} onDisconnect={() => { setShowDropdown(false); setShowConfirm('disconnect'); }} onLogout={handleLogout} mismatchDetected={mismatchDetected} onReconnect={handleReconnect} />}
+      {showConfirm === 'disconnect' && (
+        <ConfirmModal
+          title="Disconnect"
+          message="Disconnect from Webflow Cloud? You can reconnect anytime."
+          confirmLabel="Disconnect"
+          onConfirm={handleDisconnect}
+          onCancel={() => setShowConfirm(null)}
+        />
+      )}
     </div>
   );
 }

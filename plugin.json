@@ -5,7 +5,7 @@
   "description": "Connect and deploy to Webflow Cloud from Ship Studio",
   "slots": ["toolbar"],
   "author": "Ship Studio",
-  "repository": "",
+  "repository": "https://github.com/ship-studio/plugin-webflow-cloud",
   "min_app_version": "0.3.53",
   "required_commands": [],
   "api_version": 1
