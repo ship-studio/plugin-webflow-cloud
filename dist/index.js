@@ -1,9 +1,16 @@
 import { jsx, jsxs, Fragment } from "data:text/javascript,export const jsx=window.__SHIPSTUDIO_REACT__.createElement;export const jsxs=window.__SHIPSTUDIO_REACT__.createElement;export const Fragment=window.__SHIPSTUDIO_REACT__.Fragment;";
 import { useState, useCallback, useEffect, useRef } from "data:text/javascript,export default window.__SHIPSTUDIO_REACT__;export const useState=window.__SHIPSTUDIO_REACT__.useState;export const useEffect=window.__SHIPSTUDIO_REACT__.useEffect;export const useCallback=window.__SHIPSTUDIO_REACT__.useCallback;export const useMemo=window.__SHIPSTUDIO_REACT__.useMemo;export const useRef=window.__SHIPSTUDIO_REACT__.useRef;export const useContext=window.__SHIPSTUDIO_REACT__.useContext;export const createElement=window.__SHIPSTUDIO_REACT__.createElement;export const Fragment=window.__SHIPSTUDIO_REACT__.Fragment;";
 function usePluginContext() {
-  const ctx = window.__SHIPSTUDIO_PLUGIN_CONTEXT__;
-  if (!ctx) throw new Error("Plugin context not available.");
-  return ctx;
+  const _w = window;
+  const React = _w.__SHIPSTUDIO_REACT__;
+  const CtxRef = _w.__SHIPSTUDIO_PLUGIN_CONTEXT_REF__;
+  if (CtxRef && (React == null ? void 0 : React.useContext)) {
+    const ctx = React.useContext(CtxRef);
+    if (ctx) return ctx;
+  }
+  const directCtx = _w.__SHIPSTUDIO_PLUGIN_CONTEXT__;
+  if (directCtx) return directCtx;
+  throw new Error("Plugin context not available.");
 }
 function useShell() {
   return usePluginContext().shell;
